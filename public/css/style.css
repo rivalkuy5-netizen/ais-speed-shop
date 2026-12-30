@@ -12,8 +12,9 @@
   --accent-red-hover: #ef4444;
   --accent-gold: #d99b26;
   --accent-emerald: #10b981;
-  --font-display: 'Chakra Petch', sans-serif;
-  --font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-display: 'Russo One', sans-serif;
+  --font-ui: 'Rajdhani', sans-serif;
+  --font-body: 'Exo 2', system-ui, -apple-system, sans-serif;
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
@@ -87,38 +88,42 @@ a {
 }
 
 .brand-mark {
-  width: 40px;
+  width: 42px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--accent-red);
   display: grid;
   place-items: center;
   font-family: var(--font-display);
-  font-weight: 700;
-  font-size: 18px;
+  font-style: italic;
+  font-weight: 400;
+  font-size: 17px;
   letter-spacing: 0.04em;
   color: #fff;
+  transform: skewX(-8deg);
 }
 
 .brand-text {
   display: flex;
   flex-direction: column;
-  line-height: 1.1;
+  line-height: 1.08;
 }
 
 .brand-title {
   font-family: var(--font-display);
-  font-weight: 700;
-  font-size: 20px;
-  letter-spacing: 0.05em;
+  font-style: italic;
+  font-weight: 400;
+  font-size: 21px;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
 .brand-sub {
-  font-size: 11px;
-  font-weight: 600;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 700;
   color: var(--accent-gold);
-  letter-spacing: 0.06em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   margin-top: 2px;
 }
@@ -170,9 +175,12 @@ a {
   gap: 8px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  padding: 10px 16px;
-  font-size: 13.5px;
-  font-weight: 600;
+  padding: 10px 18px;
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   cursor: pointer;
   transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
   white-space: nowrap;
@@ -223,8 +231,8 @@ a {
 }
 
 .btn-sm {
-  padding: 7px 12px;
-  font-size: 12.5px;
+  padding: 7px 13px;
+  font-size: 13.5px;
 }
 
 /* Hero */
@@ -257,26 +265,28 @@ a {
 .hero-content {
   position: relative;
   z-index: 2;
-  max-width: 630px;
+  max-width: 650px;
   padding: 54px 0 46px;
 }
 
 .hero-kicker {
-  font-family: var(--font-display);
-  font-size: 13px;
+  font-family: var(--font-ui);
+  font-size: 14px;
   font-weight: 700;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--accent-gold);
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .hero h1 {
   font-family: var(--font-display);
-  font-size: clamp(32px, 4.5vw, 52px);
-  font-weight: 700;
-  line-height: 1.08;
-  letter-spacing: 0.01em;
+  font-style: italic;
+  font-size: clamp(30px, 4.3vw, 48px);
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
   margin-bottom: 16px;
 }
 
@@ -397,9 +407,11 @@ a {
 
 .section-title {
   font-family: var(--font-display);
-  font-size: 28px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  font-style: italic;
+  font-size: 26px;
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
 }
 
 .section-sub {
@@ -445,9 +457,12 @@ a {
   background: transparent;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  padding: 8px 13px;
-  font-size: 13px;
-  font-weight: 600;
+  padding: 8px 14px;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   color: var(--text-secondary);
   cursor: pointer;
   transition: all 0.16s ease;
@@ -506,10 +521,11 @@ a {
   align-items: center;
   gap: 5px;
   padding: 4px 9px;
-  border-radius: 6px;
-  font-size: 11px;
+  border-radius: 5px;
+  font-family: var(--font-ui);
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
 }
 

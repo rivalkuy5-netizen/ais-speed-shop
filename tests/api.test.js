@@ -1,0 +1,262 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createApp } from '../server/app.js';
+
+function startTestServer() {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ais-speed-test-'));
+  const dbPath = path.join(tmpDir, 'test.db');
+  const uploadDir = path.join(tmpDir, 'uploads');
+  const { app, db } = createApp({ dbPath, uploadDir, seed: true });
+  return new Promise((resolve) => {
+    const server = app.listen(0, () => {
+      const { port } = server.address();
+      resolve({
+        baseUrl: `http://127.0.0.1:${port}`,
+        server,
+        db,
+        tmpDir,
+        close: () => new Promise((r) => {
+          server.close(() => {
+            db.close();
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+            r();
+          });
+        }),
+      });
+    });
+  });
+}
+
+async function loginAdmin(baseUrl) {
+  const res = await fetch(`${baseUrl}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'aisspeed2026' }),
+  });
+  assert.equal(res.status, 200);
+  const cookie = res.headers.get('set-cookie')?.split(';')[0];
+  assert.ok(cookie, 'expected session cookie');
+  return cookie;
+}
+
+test('Review Focus 1: Double-buy on 1-of-1 MEMBER part atomically locks stock (201 then 409)', async () => {
+  const ctx = await startTestServer();
+  try {
+    const listRes = await fetch(`${ctx.baseUrl}/api/products?source_type=MEMBER`);
+    const { products } = await listRes.json();
+    const target = products.find((p) => p.stock === 1 && p.status === 'APPROVED');
+    assert.ok(target, 'expected a seeded MEMBER product with stock 1');
+
+    const payload = {
+      product_id: target.id,
+      buyer_name: 'Buyer Satu',
+      buyer_wa: '6281200001111',
+      buyer_address: 'Jl. Raya Bogor No. 1',
+      shipping_method: 'DROP_OFF',
+      courier: 'J&T Cargo',
+    };
+
+    const [r1, r2] = await Promise.all([
+      fetch(`${ctx.baseUrl}/api/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }),
+      fetch(`${ctx.baseUrl}/api/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, buyer_name: 'Buyer Dua' }),
+      }),
+    ]);
+
+    const statuses = [r1.status, r2.status].sort();
+    assert.deepEqual(statuses, [201, 409]);
+
+    const prodRow = ctx.db.prepare('SELECT stock, status FROM products WHERE id = ?').get(target.id);
+    assert.equal(prodRow.stock, 0);
+    assert.equal(prodRow.status, 'RESERVED');
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Review Focus 2: Non-image upload is rejected with 400', async () => {
+  const ctx = await startTestServer();
+  try {
+    const form = new FormData();
+    form.append('title', 'Barang Test');
+    form.append('category', 'Kaki-Kaki & Rem');
+    form.append('bike_type', 'Matic');
+    form.append('condition', 'Bekas Mulus');
+    form.append('price', '600000');
+    form.append('location', 'Jakarta');
+    form.append('description', 'Deskripsi tes');
+    form.append('seller_name', 'Tester');
+    form.append('seller_wa', '628123456789');
+    form.append('seller_bank_name', 'BRI');
+    form.append('seller_bank_account', '11223344');
+    form.append('image', new Blob(['<html>bad</html>'], { type: 'text/html' }), 'evil.html');
+
+    const res = await fetch(`${ctx.baseUrl}/api/products/submit`, { method: 'POST', body: form });
+    assert.equal(res.status, 400);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Review Focus 3 & 4 & 5: Full Rekber E2E lifecycle, masked PII, 4-digit WA confirm gate, and idempotent cancel stock restore', async () => {
+  const ctx = await startTestServer();
+  try {
+    // 1. Member submits product with valid PNG image & different bank (BRI vs BCA)
+    const tinyPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    const form = new FormData();
+    form.append('title', 'Knalpot Racing Copotan ZX25R');
+    form.append('category', 'Knalpot & Performa');
+    form.append('bike_type', 'Sport / Naked');
+    form.append('condition', 'Bekas Mulus');
+    form.append('price', '1000000');
+    form.append('location', 'Bekasi');
+    form.append('description', 'Mulus no penyok');
+    form.append('seller_name', 'Rian Biker');
+    form.append('seller_wa', '6281299998888');
+    form.append('seller_bank_name', 'BRI');
+    form.append('seller_bank_account', '9988776655');
+    form.append('image', new Blob([tinyPng], { type: 'image/png' }), 'part.png');
+
+    const submitRes = await fetch(`${ctx.baseUrl}/api/products/submit`, { method: 'POST', body: form });
+    assert.equal(submitRes.status, 201);
+    const submitted = await submitRes.json();
+    assert.equal(submitted.product.status, 'PENDING');
+
+    // Pending product must NOT appear in public catalog yet
+    const pubBefore = await (await fetch(`${ctx.baseUrl}/api/products`)).json();
+    assert.equal(pubBefore.products.some((p) => p.id === submitted.product.id), false);
+
+    // 2. Admin approves product
+    const adminCookie = await loginAdmin(ctx.baseUrl);
+    const appRes = await fetch(`${ctx.baseUrl}/api/admin/products/${submitted.product.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ status: 'APPROVED' }),
+    });
+    assert.equal(appRes.status, 200);
+
+    // 3. Buyer creates order -> 3% fee (30k), interbank fee 6500, seller payout 993500
+    const ordRes = await fetch(`${ctx.baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        product_id: submitted.product.id,
+        buyer_name: 'Agus Rider',
+        buyer_wa: '6281377774321',
+        buyer_address: 'Jl. Rahasia No. 99, Bandung',
+        shipping_method: 'PICK_UP',
+        courier: 'J&T Cargo',
+      }),
+    });
+    assert.equal(ordRes.status, 201);
+    const { order } = await ordRes.json();
+    assert.equal(order.escrow_fee, 30000);
+    assert.equal(order.interbank_fee, 6500);
+    assert.equal(order.seller_payout, 993500);
+    assert.equal(order.total_amount, 1030000);
+
+    // 4. Public tracking masks PII
+    const trackRes = await fetch(`${ctx.baseUrl}/api/orders/${order.order_code}`);
+    assert.equal(trackRes.status, 200);
+    const tracked = await trackRes.json();
+    assert.equal(tracked.order.buyer_wa, undefined);
+    assert.equal(tracked.order.buyer_address, undefined);
+    assert.equal(tracked.order.seller_bank_account, undefined);
+    assert.ok(tracked.order.buyer_wa_masked.endsWith('4321'));
+
+    // 5. Buyer cannot confirm before SHIPPED (400)
+    const earlyConfirm = await fetch(`${ctx.baseUrl}/api/orders/${order.order_code}/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ wa_last4: '4321' }),
+    });
+    assert.equal(earlyConfirm.status, 400);
+
+    // 6. Buyer uploads payment proof -> PROOF_UPLOADED
+    const proofForm = new FormData();
+    proofForm.append('proof', new Blob([tinyPng], { type: 'image/png' }), 'bukti.png');
+    const proofRes = await fetch(`${ctx.baseUrl}/api/orders/${order.order_code}/proof`, {
+      method: 'POST',
+      body: proofForm,
+    });
+    assert.equal(proofRes.status, 200);
+    assert.equal((await proofRes.json()).order.status, 'PROOF_UPLOADED');
+
+    // 7. Admin verifies funds -> FUNDS_HELD, then ships -> SHIPPED
+    const holdRes = await fetch(`${ctx.baseUrl}/api/admin/orders/${order.order_code}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ status: 'FUNDS_HELD' }),
+    });
+    assert.equal(holdRes.status, 200);
+
+    const shipRes = await fetch(`${ctx.baseUrl}/api/admin/orders/${order.order_code}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ status: 'SHIPPED', courier: 'J&T Cargo', tracking_number: 'JTC998877' }),
+    });
+    assert.equal(shipRes.status, 200);
+
+    // 8. Wrong last 4 WA digits -> 403
+    const badConfirm = await fetch(`${ctx.baseUrl}/api/orders/${order.order_code}/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ wa_last4: '0000' }),
+    });
+    assert.equal(badConfirm.status, 403);
+
+    // 9. Right last 4 WA digits -> BUYER_CONFIRMED (not auto COMPLETED)
+    const okConfirm = await fetch(`${ctx.baseUrl}/api/orders/${order.order_code}/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ wa_last4: '4321' }),
+    });
+    assert.equal(okConfirm.status, 200);
+    assert.equal((await okConfirm.json()).order.status, 'BUYER_CONFIRMED');
+
+    // 10. Test cancel & idempotent stock restore on another order
+    const ord2Res = await fetch(`${ctx.baseUrl}/api/products?source_type=MEMBER`);
+    const member2 = (await ord2Res.json()).products.find((p) => p.status === 'APPROVED' && p.stock === 1);
+    assert.ok(member2);
+    const cOrd = await (await fetch(`${ctx.baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        product_id: member2.id,
+        buyer_name: 'Cancel Test',
+        buyer_wa: '6281111112222',
+        buyer_address: 'Jakarta',
+      }),
+    })).json();
+    assert.equal(ctx.db.prepare('SELECT stock FROM products WHERE id = ?').get(member2.id).stock, 0);
+
+    // Cancel twice -> stock must restore to 1 (not 2!)
+    await fetch(`${ctx.baseUrl}/api/admin/orders/${cOrd.order.order_code}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ status: 'CANCELLED' }),
+    });
+    await fetch(`${ctx.baseUrl}/api/admin/orders/${cOrd.order.order_code}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ status: 'CANCELLED' }),
+    });
+    const restored = ctx.db.prepare('SELECT stock, status FROM products WHERE id = ?').get(member2.id);
+    assert.equal(restored.stock, 1);
+    assert.equal(restored.status, 'APPROVED');
+  } finally {
+    await ctx.close();
+  }
+});

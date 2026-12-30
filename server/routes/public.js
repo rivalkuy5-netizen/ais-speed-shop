@@ -1,0 +1,364 @@
+import crypto from 'node:crypto';
+import express from 'express';
+import { getSettingsMap } from '../db.js';
+import { calculateEscrowBreakdown } from '../fees.js';
+
+function slugify(text) {
+  const base = String(text || 'part')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  const rand = crypto.randomBytes(3).toString('hex');
+  return `${base || 'part'}-${rand}`;
+}
+
+function generateOrderCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  const bytes = crypto.randomBytes(6);
+  for (let i = 0; i < 6; i++) {
+    code += chars[bytes[i] % chars.length];
+  }
+  return `AIS-2026-${code}`;
+}
+
+function maskPhone(wa) {
+  const digits = String(wa || '').replace(/\D/g, '');
+  if (digits.length <= 4) return '****';
+  return `${digits.slice(0, 4)}****${digits.slice(-4)}`;
+}
+
+function maskName(name) {
+  const parts = String(name || '').trim().split(/\s+/);
+  return parts
+    .map((p) => (p.length <= 2 ? `${p[0] || ''}*` : `${p.slice(0, 2)}${'*'.repeat(Math.min(4, p.length - 2))}`))
+    .join(' ');
+}
+
+export function createPublicRouter(db, upload) {
+  const router = express.Router();
+
+  router.get('/settings/public', (_req, res) => {
+    const s = getSettingsMap(db);
+    const totalCompleted = db.prepare("SELECT COUNT(*) c FROM orders WHERE status = 'COMPLETED'").get().c;
+    const totalProducts = db.prepare("SELECT COUNT(*) c FROM products WHERE status IN ('APPROVED', 'RESERVED')").get().c;
+    const totalTestimonials = db.prepare('SELECT COUNT(*) c FROM testimonials').get().c;
+
+    res.json({
+      settings: {
+        brand_name: s.brand_name,
+        company_name: s.company_name,
+        bank_name: s.bank_name,
+        bank_account: s.bank_account,
+        bank_holder: s.bank_holder,
+        qris_image_url: s.qris_image_url,
+        admin_wa: s.admin_wa,
+        operating_hours: s.operating_hours,
+        fee_low_percent: Number(s.fee_low_percent),
+        fee_high_percent: Number(s.fee_high_percent),
+        fee_threshold: Number(s.fee_threshold),
+        fee_min: Number(s.fee_min),
+        interbank_fee: Number(s.interbank_fee),
+        seller_fee_percent: Number(s.seller_fee_percent),
+        official_free_fee: s.official_free_fee === '1',
+      },
+      stats: {
+        completed_transactions: 148 + totalCompleted,
+        active_listings: totalProducts,
+        verified_reviews: 92 + totalTestimonials,
+      },
+    });
+  });
+
+  router.get('/products', (req, res) => {
+    const { q, category, bike_type, condition, source_type, sort } = req.query;
+    const where = ["status IN ('APPROVED', 'RESERVED')"];
+    const params = [];
+
+    if (q && String(q).trim()) {
+      where.push('(LOWER(title) LIKE ? OR LOWER(description) LIKE ? OR LOWER(location) LIKE ?)');
+      const term = `%${String(q).trim().toLowerCase()}%`;
+      params.push(term, term, term);
+    }
+    if (category && category !== 'ALL') {
+      where.push('category = ?');
+      params.push(String(category));
+    }
+    if (bike_type && bike_type !== 'ALL') {
+      where.push('bike_type = ?');
+      params.push(String(bike_type));
+    }
+    if (condition && condition !== 'ALL') {
+      where.push('condition = ?');
+      params.push(String(condition));
+    }
+    if (source_type && source_type !== 'ALL') {
+      where.push('source_type = ?');
+      params.push(String(source_type));
+    }
+
+    let orderBy = "CASE WHEN status='APPROVED' THEN 0 ELSE 1 END, id DESC";
+    if (sort === 'price_asc') orderBy = 'price ASC, id DESC';
+    else if (sort === 'price_desc') orderBy = 'price DESC, id DESC';
+    else if (sort === 'oldest') orderBy = 'id ASC';
+
+    const rows = db.prepare(`
+      SELECT id, title, slug, category, bike_type, condition, price, stock, source_type,
+             description, location, image_url, seller_name, seller_bank_name, status, created_at
+      FROM products
+      WHERE ${where.join(' AND ')}
+      ORDER BY ${orderBy}
+    `).all(...params);
+
+    const settings = getSettingsMap(db);
+    const products = rows.map((p) => ({
+      ...p,
+      fee_preview: calculateEscrowBreakdown({
+        itemPrice: p.price,
+        sourceType: p.source_type,
+        sellerBankName: p.seller_bank_name,
+        settings,
+      }),
+    }));
+
+    res.json({ products });
+  });
+
+  router.get('/products/:id', (req, res) => {
+    const id = Number(req.params.id);
+    const p = db.prepare(`
+      SELECT id, title, slug, category, bike_type, condition, price, stock, source_type,
+             description, location, image_url, seller_name, seller_bank_name, status, created_at
+      FROM products
+      WHERE id = ? AND status IN ('APPROVED', 'RESERVED', 'SOLD')
+    `).get(id);
+
+    if (!p) return res.status(404).json({ error: 'Produk tidak ditemukan.' });
+    const settings = getSettingsMap(db);
+    return res.json({
+      product: {
+        ...p,
+        fee_preview: calculateEscrowBreakdown({
+          itemPrice: p.price,
+          sourceType: p.source_type,
+          sellerBankName: p.seller_bank_name,
+          settings,
+        }),
+      },
+    });
+  });
+
+  router.post('/products/submit', upload.single('image'), (req, res) => {
+    const {
+      title, category, bike_type, condition, price,
+      location, description, seller_name, seller_wa,
+      seller_bank_name, seller_bank_account,
+    } = req.body || {};
+
+    const numPrice = Math.round(Number(price) || 0);
+    if (!title || !category || !bike_type || !condition || numPrice < 10000 || !location || !description || !seller_name || !seller_wa || !seller_bank_name || !seller_bank_account) {
+      return res.status(400).json({ error: 'Mohon lengkapi semua kolom wajib (harga minimal Rp10.000).' });
+    }
+
+    const imageUrl = req.file ? `/uploads/${req.file.filename}` : '/assets/prod_shock.jpg';
+    const slug = slugify(title);
+    const info = db.prepare(`
+      INSERT INTO products (
+        title, slug, category, bike_type, condition, price, stock, source_type,
+        description, location, image_url, seller_name, seller_wa,
+        seller_bank_name, seller_bank_account, status
+      ) VALUES (?, ?, ?, ?, ?, ?, 1, 'MEMBER', ?, ?, ?, ?, ?, ?, ?, 'PENDING')
+    `).run(
+      String(title).trim(),
+      slug,
+      String(category).trim(),
+      String(bike_type).trim(),
+      String(condition).trim(),
+      numPrice,
+      String(description).trim(),
+      String(location).trim(),
+      imageUrl,
+      String(seller_name).trim(),
+      String(seller_wa).trim(),
+      String(seller_bank_name).trim(),
+      String(seller_bank_account).trim()
+    );
+
+    const created = db.prepare('SELECT id, title, status, image_url FROM products WHERE id = ?').get(info.lastInsertRowid);
+    return res.status(201).json({
+      message: 'Barang berhasil diajukan! Menunggu verifikasi Admin AIS Speed sebelum tayang di katalog.',
+      product: created,
+    });
+  });
+
+  router.post('/orders', (req, res) => {
+    const { product_id, buyer_name, buyer_wa, buyer_address, notes, shipping_method, courier } = req.body || {};
+    const pid = Number(product_id);
+    if (!pid || !buyer_name || !buyer_wa || !buyer_address) {
+      return res.status(400).json({ error: 'Nama pembeli, nomor WA, dan alamat pengiriman wajib diisi.' });
+    }
+
+    const settings = getSettingsMap(db);
+    const method = shipping_method === 'PICK_UP' ? 'PICK_UP' : 'DROP_OFF';
+    const courierClean = String(courier || 'J&T Cargo').trim();
+
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      const prod = db.prepare('SELECT * FROM products WHERE id = ?').get(pid);
+      if (!prod || prod.status !== 'APPROVED' || prod.stock < 1) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({
+          error: 'Maaf, barang ini sudah dibooking/terjual ke pembeli lain. Silakan pilih barang lain di katalog.',
+        });
+      }
+
+      const newStock = prod.stock - 1;
+      const newProdStatus = newStock === 0 ? 'RESERVED' : 'APPROVED';
+      db.prepare('UPDATE products SET stock = ?, status = ? WHERE id = ?').run(newStock, newProdStatus, pid);
+
+      const calc = calculateEscrowBreakdown({
+        itemPrice: prod.price,
+        sourceType: prod.source_type,
+        sellerBankName: prod.seller_bank_name,
+        settings,
+      });
+
+      const orderCode = generateOrderCode();
+      db.prepare(`
+        INSERT INTO orders (
+          order_code, product_id, buyer_name, buyer_wa, buyer_address, notes,
+          item_price, escrow_fee, seller_fee, interbank_fee, seller_payout, total_amount,
+          shipping_method, courier, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'WAITING_PAYMENT')
+      `).run(
+        orderCode,
+        pid,
+        String(buyer_name).trim(),
+        String(buyer_wa).trim(),
+        String(buyer_address).trim(),
+        String(notes || '').trim(),
+        calc.itemPrice,
+        calc.escrowFee,
+        calc.sellerFee,
+        calc.interbankFee,
+        calc.sellerPayout,
+        calc.totalAmount,
+        method,
+        courierClean
+      );
+
+      db.exec('COMMIT');
+      const order = db.prepare('SELECT * FROM orders WHERE order_code = ?').get(orderCode);
+      return res.status(201).json({
+        order,
+        payment: {
+          bank_name: settings.bank_name,
+          bank_account: settings.bank_account,
+          bank_holder: settings.bank_holder,
+          qris_image_url: settings.qris_image_url,
+          admin_wa: settings.admin_wa,
+        },
+      });
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch (_) {}
+      return res.status(500).json({ error: 'Gagal memproses pesanan.', detail: err.message });
+    }
+  });
+
+  router.post('/orders/:code/proof', upload.single('proof'), (req, res) => {
+    const code = String(req.params.code || '').trim().toUpperCase();
+    if (!req.file) {
+      return res.status(400).json({ error: 'File bukti transfer (JPG/PNG/WEBP) wajib diunggah.' });
+    }
+    const existing = db.prepare('SELECT * FROM orders WHERE order_code = ?').get(code);
+    if (!existing) {
+      return res.status(404).json({ error: 'Kode pesanan tidak ditemukan.' });
+    }
+    if (!['WAITING_PAYMENT', 'PROOF_UPLOADED'].includes(existing.status)) {
+      return res.status(400).json({ error: 'Bukti transfer tidak bisa diubah pada status pesanan ini.' });
+    }
+
+    const proofUrl = `/uploads/${req.file.filename}`;
+    db.prepare(`
+      UPDATE orders
+      SET payment_proof_url = ?, status = 'PROOF_UPLOADED', updated_at = datetime('now')
+      WHERE order_code = ?
+    `).run(proofUrl, code);
+
+    const updated = db.prepare('SELECT order_code, status, payment_proof_url, updated_at FROM orders WHERE order_code = ?').get(code);
+    return res.json({ message: 'Bukti transfer diterima! Admin AIS Speed sedang memverifikasi dana.', order: updated });
+  });
+
+  router.get('/orders/:code', (req, res) => {
+    const code = String(req.params.code || '').trim().toUpperCase();
+    const row = db.prepare(`
+      SELECT o.*, p.title AS product_title, p.image_url AS product_image,
+             p.source_type AS product_source, p.category AS product_category
+      FROM orders o
+      JOIN products p ON p.id = o.product_id
+      WHERE o.order_code = ?
+    `).get(code);
+
+    if (!row) {
+      return res.status(404).json({ error: 'Kode transaksi tidak ditemukan. Pastikan format kode benar (contoh: AIS-2026-DEMO01).' });
+    }
+
+    return res.json({
+      order: {
+        order_code: row.order_code,
+        product_title: row.product_title,
+        product_image: row.product_image,
+        product_source: row.product_source,
+        product_category: row.product_category,
+        buyer_name_masked: maskName(row.buyer_name),
+        buyer_wa_masked: maskPhone(row.buyer_wa),
+        item_price: row.item_price,
+        escrow_fee: row.escrow_fee,
+        total_amount: row.total_amount,
+        shipping_method: row.shipping_method,
+        courier: row.courier,
+        tracking_number: row.tracking_number,
+        has_proof: Boolean(row.payment_proof_url),
+        status: row.status,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+      },
+    });
+  });
+
+  router.post('/orders/:code/confirm', (req, res) => {
+    const code = String(req.params.code || '').trim().toUpperCase();
+    const waLast4 = String(req.body?.wa_last4 || '').replace(/\D/g, '');
+    const order = db.prepare('SELECT * FROM orders WHERE order_code = ?').get(code);
+    if (!order) return res.status(404).json({ error: 'Kode pesanan tidak ditemukan.' });
+
+    if (order.status !== 'SHIPPED') {
+      return res.status(400).json({ error: 'Konfirmasi barang diterima hanya bisa dilakukan setelah status barang DIKIRIM.' });
+    }
+
+    const actualLast4 = String(order.buyer_wa || '').replace(/\D/g, '').slice(-4);
+    if (!waLast4 || waLast4.length !== 4 || waLast4 !== actualLast4) {
+      return res.status(403).json({ error: '4 digit terakhir nomor WhatsApp pembeli tidak cocok.' });
+    }
+
+    db.prepare(`
+      UPDATE orders
+      SET status = 'BUYER_CONFIRMED', updated_at = datetime('now')
+      WHERE order_code = ?
+    `).run(code);
+
+    const updated = db.prepare('SELECT order_code, status, updated_at FROM orders WHERE order_code = ?').get(code);
+    return res.json({
+      message: 'Konfirmasi diterima! Admin AIS Speed (CV Hasil USA) akan segera memproses pencairan dana ke penjual.',
+      order: updated,
+    });
+  });
+
+  router.get('/testimonials', (_req, res) => {
+    const testimonials = db.prepare('SELECT * FROM testimonials ORDER BY id DESC').all();
+    res.json({ testimonials });
+  });
+
+  return router;
+}

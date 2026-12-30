@@ -1,0 +1,260 @@
+import crypto from 'node:crypto';
+import express from 'express';
+import { getSettingsMap } from '../db.js';
+import { verifyPassword, createSession, destroySession, requireAdmin } from '../auth.js';
+
+function slugify(text) {
+  const base = String(text || 'part')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return `${base || 'part'}-${crypto.randomBytes(3).toString('hex')}`;
+}
+
+const VALID_PRODUCT_STATUS = new Set(['PENDING', 'APPROVED', 'RESERVED', 'SOLD', 'REJECTED']);
+const VALID_ORDER_STATUS = new Set([
+  'WAITING_PAYMENT',
+  'PROOF_UPLOADED',
+  'FUNDS_HELD',
+  'SHIPPED',
+  'BUYER_CONFIRMED',
+  'COMPLETED',
+  'CANCELLED',
+]);
+
+export function createAdminRouter(db, upload) {
+  const router = express.Router();
+
+  router.post('/login', (req, res) => {
+    const { username, password } = req.body || {};
+    const admin = db.prepare('SELECT * FROM admins WHERE username = ?').get(String(username || '').trim());
+    if (!admin || !verifyPassword(password || '', admin.password_hash)) {
+      return res.status(401).json({ error: 'Username atau password admin salah.' });
+    }
+    const token = createSession(admin);
+    res.cookie('ais_admin_session', token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      maxAge: 1000 * 60 * 60 * 12,
+    });
+    return res.json({ admin: { id: admin.id, username: admin.username } });
+  });
+
+  router.post('/logout', (req, res) => {
+    destroySession(req.cookies?.ais_admin_session);
+    res.clearCookie('ais_admin_session');
+    res.json({ ok: true });
+  });
+
+  router.get('/me', requireAdmin, (req, res) => {
+    res.json({ admin: req.admin });
+  });
+
+  router.get('/summary', requireAdmin, (_req, res) => {
+    const officialRevenue = db.prepare(`
+      SELECT COALESCE(SUM(o.item_price), 0) AS total
+      FROM orders o JOIN products p ON p.id = o.product_id
+      WHERE p.source_type = 'OFFICIAL' AND o.status IN ('FUNDS_HELD', 'SHIPPED', 'BUYER_CONFIRMED', 'COMPLETED')
+    `).get().total;
+
+    const memberEscrowHeld = db.prepare(`
+      SELECT COALESCE(SUM(o.item_price), 0) AS total
+      FROM orders o JOIN products p ON p.id = o.product_id
+      WHERE p.source_type = 'MEMBER' AND o.status IN ('FUNDS_HELD', 'SHIPPED', 'BUYER_CONFIRMED')
+    `).get().total;
+
+    const estimatedCommission = db.prepare(`
+      SELECT COALESCE(SUM(escrow_fee + seller_fee), 0) AS total
+      FROM orders
+      WHERE status IN ('FUNDS_HELD', 'SHIPPED', 'BUYER_CONFIRMED', 'COMPLETED')
+    `).get().total;
+
+    const pendingListings = db.prepare("SELECT COUNT(*) c FROM products WHERE status = 'PENDING'").get().c;
+    const activeOrders = db.prepare("SELECT COUNT(*) c FROM orders WHERE status NOT IN ('COMPLETED', 'CANCELLED')").get().c;
+
+    res.json({
+      summary: {
+        officialRevenue,
+        memberEscrowHeld,
+        estimatedCommission,
+        pendingListings,
+        activeOrders,
+      },
+    });
+  });
+
+  router.get('/products', requireAdmin, (_req, res) => {
+    const products = db.prepare('SELECT * FROM products ORDER BY CASE WHEN status=\'PENDING\' THEN 0 ELSE 1 END, id DESC').all();
+    res.json({ products });
+  });
+
+  router.post('/products', requireAdmin, upload.single('image'), (req, res) => {
+    const { title, category, bike_type, condition, price, stock, description, location } = req.body || {};
+    const numPrice = Math.round(Number(price) || 0);
+    const numStock = Math.max(1, Math.round(Number(stock) || 1));
+    if (!title || !category || !bike_type || !condition || numPrice < 10000 || !description) {
+      return res.status(400).json({ error: 'Judul, kategori, motor, kondisi, harga (>=10rb), dan deskripsi wajib diisi.' });
+    }
+
+    const s = getSettingsMap(db);
+    const imageUrl = req.file ? `/uploads/${req.file.filename}` : '/assets/prod_knalpot.jpg';
+    const info = db.prepare(`
+      INSERT INTO products (
+        title, slug, category, bike_type, condition, price, stock, source_type,
+        description, location, image_url, seller_name, seller_wa,
+        seller_bank_name, seller_bank_account, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'OFFICIAL', ?, ?, ?, ?, ?, ?, ?, 'APPROVED')
+    `).run(
+      String(title).trim(),
+      slugify(title),
+      String(category).trim(),
+      String(bike_type).trim(),
+      String(condition).trim(),
+      numPrice,
+      numStock,
+      String(description).trim(),
+      String(location || 'Workshop AIS Speed, Bekasi').trim(),
+      imageUrl,
+      `${s.brand_name} Official (${s.company_name})`,
+      s.admin_wa,
+      s.bank_name,
+      s.bank_account
+    );
+
+    const product = db.prepare('SELECT * FROM products WHERE id = ?').get(info.lastInsertRowid);
+    return res.status(201).json({ product });
+  });
+
+  router.patch('/products/:id', requireAdmin, (req, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Produk tidak ditemukan.' });
+
+    const { status, price, stock, title, description, reject_reason } = req.body || {};
+    const nextStatus = status !== undefined ? String(status) : existing.status;
+    if (!VALID_PRODUCT_STATUS.has(nextStatus)) {
+      return res.status(400).json({ error: 'Status produk tidak valid.' });
+    }
+
+    const nextPrice = price !== undefined ? Math.max(10000, Math.round(Number(price))) : existing.price;
+    const nextStock = stock !== undefined ? Math.max(0, Math.round(Number(stock))) : existing.stock;
+    const nextTitle = title !== undefined ? String(title).trim() : existing.title;
+    const nextDesc = description !== undefined ? String(description).trim() : existing.description;
+    const nextReject = reject_reason !== undefined ? String(reject_reason).trim() : existing.reject_reason;
+
+    db.prepare(`
+      UPDATE products
+      SET status = ?, price = ?, stock = ?, title = ?, description = ?, reject_reason = ?
+      WHERE id = ?
+    `).run(nextStatus, nextPrice, nextStock, nextTitle, nextDesc, nextReject, id);
+
+    const updated = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+    return res.json({ product: updated });
+  });
+
+  router.delete('/products/:id', requireAdmin, (req, res) => {
+    const id = Number(req.params.id);
+    const hasOrders = db.prepare('SELECT COUNT(*) c FROM orders WHERE product_id = ?').get(id).c;
+    if (hasOrders > 0) {
+      db.prepare("UPDATE products SET status = 'SOLD', stock = 0 WHERE id = ?").run(id);
+      return res.json({ message: 'Produk memiliki riwayat order, ditandai SOLD agar riwayat transaksi aman.' });
+    }
+    db.prepare('DELETE FROM products WHERE id = ?').run(id);
+    return res.json({ ok: true });
+  });
+
+  router.get('/orders', requireAdmin, (_req, res) => {
+    const orders = db.prepare(`
+      SELECT o.*, p.title AS product_title, p.source_type AS product_source,
+             p.seller_name, p.seller_wa, p.seller_bank_name, p.seller_bank_account
+      FROM orders o
+      JOIN products p ON p.id = o.product_id
+      ORDER BY o.id DESC
+    `).all();
+    res.json({ orders });
+  });
+
+  router.patch('/orders/:code', requireAdmin, (req, res) => {
+    const code = String(req.params.code || '').trim().toUpperCase();
+    const { status, courier, tracking_number, shipping_method } = req.body || {};
+
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      const existing = db.prepare('SELECT * FROM orders WHERE order_code = ?').get(code);
+      if (!existing) {
+        db.exec('ROLLBACK');
+        return res.status(404).json({ error: 'Order tidak ditemukan.' });
+      }
+
+      const nextStatus = status !== undefined ? String(status) : existing.status;
+      if (!VALID_ORDER_STATUS.has(nextStatus)) {
+        db.exec('ROLLBACK');
+        return res.status(400).json({ error: 'Status order tidak valid.' });
+      }
+
+      const nextCourier = courier !== undefined ? String(courier).trim() : existing.courier;
+      const nextTracking = tracking_number !== undefined ? String(tracking_number).trim() : existing.tracking_number;
+      const nextMethod = shipping_method !== undefined ? String(shipping_method).trim() : existing.shipping_method;
+
+      // Idempotent stock restoration if transitioning into CANCELLED from non-CANCELLED
+      if (nextStatus === 'CANCELLED' && existing.status !== 'CANCELLED') {
+        const prod = db.prepare('SELECT * FROM products WHERE id = ?').get(existing.product_id);
+        if (prod) {
+          const restoredStock = prod.stock + 1;
+          const restoredStatus = prod.status === 'RESERVED' ? 'APPROVED' : prod.status;
+          db.prepare('UPDATE products SET stock = ?, status = ? WHERE id = ?').run(
+            restoredStock,
+            restoredStatus,
+            prod.id
+          );
+        }
+      }
+
+      // Mark 0-stock product SOLD when order completes
+      if (nextStatus === 'COMPLETED') {
+        const prod = db.prepare('SELECT * FROM products WHERE id = ?').get(existing.product_id);
+        if (prod && prod.stock === 0 && prod.status === 'RESERVED') {
+          db.prepare("UPDATE products SET status = 'SOLD' WHERE id = ?").run(prod.id);
+        }
+      }
+
+      db.prepare(`
+        UPDATE orders
+        SET status = ?, courier = ?, tracking_number = ?, shipping_method = ?, updated_at = datetime('now')
+        WHERE order_code = ?
+      `).run(nextStatus, nextCourier, nextTracking, nextMethod, code);
+
+      db.exec('COMMIT');
+      const updated = db.prepare('SELECT * FROM orders WHERE order_code = ?').get(code);
+      return res.json({ order: updated });
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch (_) {}
+      return res.status(500).json({ error: 'Gagal memperbarui order.', detail: err.message });
+    }
+  });
+
+  router.get('/settings', requireAdmin, (_req, res) => {
+    res.json({ settings: getSettingsMap(db) });
+  });
+
+  router.put('/settings', requireAdmin, upload.single('qris_image'), (req, res) => {
+    const allowedKeys = [
+      'brand_name', 'company_name', 'bank_name', 'bank_account', 'bank_holder',
+      'admin_wa', 'operating_hours', 'fee_low_percent', 'fee_high_percent',
+      'fee_threshold', 'fee_min', 'interbank_fee', 'seller_fee_percent', 'official_free_fee',
+    ];
+    const upsert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+    for (const k of allowedKeys) {
+      if (req.body && req.body[k] !== undefined) {
+        upsert.run(k, String(req.body[k]).trim());
+      }
+    }
+    if (req.file) {
+      upsert.run('qris_image_url', `/uploads/${req.file.filename}`);
+    }
+    res.json({ settings: getSettingsMap(db) });
+  });
+
+  return router;
+}

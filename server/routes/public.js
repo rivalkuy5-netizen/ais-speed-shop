@@ -2,6 +2,12 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { getSettingsMap } from '../db.js';
 import { calculateEscrowBreakdown } from '../fees.js';
+import {
+  hashPassword,
+  verifyPassword,
+  createUserSession,
+  destroyUserSession,
+} from '../auth.js';
 
 function slugify(text) {
   const base = String(text || 'part')
@@ -36,8 +42,126 @@ function maskName(name) {
     .join(' ');
 }
 
+function sanitizeUser(u) {
+  if (!u) return null;
+  return {
+    id: u.id,
+    name: u.name,
+    email: u.email,
+    phone_wa: u.phone_wa,
+    city: u.city,
+    address: u.address,
+    bank_name: u.bank_name,
+    bank_account: u.bank_account,
+    created_at: u.created_at,
+  };
+}
+
 export function createPublicRouter(db, upload) {
   const router = express.Router();
+
+  // === Optional Member Account Endpoints ===
+  router.post('/auth/register', (req, res) => {
+    const { name, email, phone_wa, password, city, address, bank_name, bank_account } = req.body || {};
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!name || !cleanEmail || !cleanEmail.includes('@') || !phone_wa || !password || String(password).length < 6) {
+      return res.status(400).json({ error: 'Nama, email valid, nomor WA, dan password (min 6 karakter) wajib diisi.' });
+    }
+    const exists = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail);
+    if (exists) {
+      return res.status(409).json({ error: 'Email ini sudah terdaftar. Silakan langsung masuk.' });
+    }
+    const info = db.prepare(`
+      INSERT INTO users (name, email, phone_wa, city, address, bank_name, bank_account, password_hash)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      String(name).trim(),
+      cleanEmail,
+      String(phone_wa).trim(),
+      String(city || '').trim(),
+      String(address || '').trim(),
+      String(bank_name || '').trim(),
+      String(bank_account || '').trim(),
+      hashPassword(password)
+    );
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid);
+    const token = createUserSession(user);
+    res.cookie('ais_user_session', token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      maxAge: 1000 * 60 * 60 * 24 * 14,
+    });
+    return res.status(201).json({ message: 'Akun berhasil dibuat!', user: sanitizeUser(user) });
+  });
+
+  router.post('/auth/login', (req, res) => {
+    const { email, password } = req.body || {};
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
+    if (!user || !verifyPassword(password || '', user.password_hash)) {
+      return res.status(401).json({ error: 'Email atau password salah.' });
+    }
+    const token = createUserSession(user);
+    res.cookie('ais_user_session', token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      maxAge: 1000 * 60 * 60 * 24 * 14,
+    });
+    return res.json({ user: sanitizeUser(user) });
+  });
+
+  router.post('/auth/logout', (req, res) => {
+    destroyUserSession(req.cookies?.ais_user_session);
+    res.clearCookie('ais_user_session');
+    return res.json({ ok: true });
+  });
+
+  router.get('/auth/me', (req, res) => {
+    if (!req.user) return res.json({ user: null, orders: [], listings: [] });
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    if (!user) return res.json({ user: null, orders: [], listings: [] });
+
+    const orders = db.prepare(`
+      SELECT o.order_code, o.item_price, o.escrow_fee, o.total_amount, o.courier,
+             o.tracking_number, o.status, o.created_at, p.title AS product_title
+      FROM orders o
+      JOIN products p ON p.id = o.product_id
+      WHERE o.user_id = ?
+      ORDER BY o.id DESC
+    `).all(user.id);
+
+    const listings = db.prepare(`
+      SELECT id, title, price, category, condition, status, reject_reason, created_at
+      FROM products
+      WHERE user_id = ?
+      ORDER BY id DESC
+    `).all(user.id);
+
+    return res.json({ user: sanitizeUser(user), orders, listings });
+  });
+
+  router.put('/auth/profile', (req, res) => {
+    if (!req.user) return res.status(401).json({ error: 'Silakan masuk terlebih dahulu.' });
+    const { name, phone_wa, city, address, bank_name, bank_account } = req.body || {};
+    const cur = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    if (!cur) return res.status(404).json({ error: 'Akun tidak ditemukan.' });
+
+    db.prepare(`
+      UPDATE users
+      SET name = ?, phone_wa = ?, city = ?, address = ?, bank_name = ?, bank_account = ?
+      WHERE id = ?
+    `).run(
+      name !== undefined ? String(name).trim() : cur.name,
+      phone_wa !== undefined ? String(phone_wa).trim() : cur.phone_wa,
+      city !== undefined ? String(city).trim() : cur.city,
+      address !== undefined ? String(address).trim() : cur.address,
+      bank_name !== undefined ? String(bank_name).trim() : cur.bank_name,
+      bank_account !== undefined ? String(bank_account).trim() : cur.bank_account,
+      cur.id
+    );
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(cur.id);
+    return res.json({ user: sanitizeUser(updated) });
+  });
 
   router.get('/settings/public', (_req, res) => {
     const s = getSettingsMap(db);
@@ -163,12 +287,13 @@ export function createPublicRouter(db, upload) {
 
     const imageUrl = req.file ? `/uploads/${req.file.filename}` : '/assets/prod_shock.jpg';
     const slug = slugify(title);
+    const userId = req.user ? req.user.id : null;
     const info = db.prepare(`
       INSERT INTO products (
         title, slug, category, bike_type, condition, price, stock, source_type,
         description, location, image_url, seller_name, seller_wa,
-        seller_bank_name, seller_bank_account, status
-      ) VALUES (?, ?, ?, ?, ?, ?, 1, 'MEMBER', ?, ?, ?, ?, ?, ?, ?, 'PENDING')
+        seller_bank_name, seller_bank_account, status, user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, 1, 'MEMBER', ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)
     `).run(
       String(title).trim(),
       slug,
@@ -182,7 +307,8 @@ export function createPublicRouter(db, upload) {
       String(seller_name).trim(),
       String(seller_wa).trim(),
       String(seller_bank_name).trim(),
-      String(seller_bank_account).trim()
+      String(seller_bank_account).trim(),
+      userId
     );
 
     const created = db.prepare('SELECT id, title, status, image_url FROM products WHERE id = ?').get(info.lastInsertRowid);
@@ -202,6 +328,7 @@ export function createPublicRouter(db, upload) {
     const settings = getSettingsMap(db);
     const method = shipping_method === 'PICK_UP' ? 'PICK_UP' : 'DROP_OFF';
     const courierClean = String(courier || 'J&T Cargo').trim();
+    const userId = req.user ? req.user.id : null;
 
     try {
       db.exec('BEGIN IMMEDIATE');
@@ -229,8 +356,8 @@ export function createPublicRouter(db, upload) {
         INSERT INTO orders (
           order_code, product_id, buyer_name, buyer_wa, buyer_address, notes,
           item_price, escrow_fee, seller_fee, interbank_fee, seller_payout, total_amount,
-          shipping_method, courier, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'WAITING_PAYMENT')
+          shipping_method, courier, status, user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'WAITING_PAYMENT', ?)
       `).run(
         orderCode,
         pid,
@@ -245,7 +372,8 @@ export function createPublicRouter(db, upload) {
         calc.sellerPayout,
         calc.totalAmount,
         method,
-        courierClean
+        courierClean,
+        userId
       );
 
       db.exec('COMMIT');

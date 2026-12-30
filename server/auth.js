@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 
-const sessions = new Map();
+const adminSessions = new Map();
+const userSessions = new Map();
 
 export function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -19,7 +20,7 @@ export function verifyPassword(password, stored) {
 
 export function createSession(admin) {
   const token = crypto.randomBytes(32).toString('hex');
-  sessions.set(token, {
+  adminSessions.set(token, {
     id: admin.id,
     username: admin.username,
     createdAt: Date.now(),
@@ -29,11 +30,11 @@ export function createSession(admin) {
 
 export function getSession(token) {
   if (!token) return null;
-  return sessions.get(token) || null;
+  return adminSessions.get(token) || null;
 }
 
 export function destroySession(token) {
-  if (token) sessions.delete(token);
+  if (token) adminSessions.delete(token);
 }
 
 export function requireAdmin(req, res, next) {
@@ -44,4 +45,30 @@ export function requireAdmin(req, res, next) {
   }
   req.admin = session;
   return next();
+}
+
+export function createUserSession(user) {
+  const token = crypto.randomBytes(32).toString('hex');
+  userSessions.set(token, {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    createdAt: Date.now(),
+  });
+  return token;
+}
+
+export function getUserSession(token) {
+  if (!token) return null;
+  return userSessions.get(token) || null;
+}
+
+export function destroyUserSession(token) {
+  if (token) userSessions.delete(token);
+}
+
+export function attachUser(req, _res, next) {
+  const token = req.cookies?.ais_user_session;
+  req.user = getUserSession(token);
+  next();
 }

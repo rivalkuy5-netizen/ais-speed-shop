@@ -29,7 +29,8 @@
       <div class="header-actions">
         <button class="btn btn-ghost btn-sm" id="btnOpenTrack">Lacak Pesanan</button>
         <button class="btn btn-primary btn-sm" id="btnOpenSell">+ Jual Barang</button>
-        <a href="/admin" class="btn btn-secondary btn-sm">Admin</a>
+        <button class="btn btn-secondary btn-sm" id="btnOpenAccount">Masuk / Daftar</button>
+        <a href="/admin" class="btn btn-ghost btn-sm">Admin</a>
       </div>
     </div>
   </header>
@@ -312,6 +313,17 @@
         <div id="trackAlert" class="form-alert"></div>
         <div id="trackResult"></div>
       </div>
+    </div>
+  </div>
+
+  <!-- Modal Akun Member (Opsional) -->
+  <div class="modal-backdrop" id="modalAccount">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="accountModalTitle">Akun Member AIS Speed</h2>
+        <button class="modal-close" data-close="modalAccount">&times;</button>
+      </div>
+      <div class="modal-body" id="accountModalBody"></div>
     </div>
   </div>
 

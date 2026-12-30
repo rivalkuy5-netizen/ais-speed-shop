@@ -47,11 +47,11 @@ function renderKpis() {
   document.getElementById('kpiGrid').innerHTML = `
     <div class="kpi-card">
       <div class="kpi-label">Omzet Official AIS Speed</div>
-      <div class="kpi-val" style="color:#f6c453;">${formatRupiah(s.officialRevenue)}</div>
+      <div class="kpi-val" style="color:#b45309;">${formatRupiah(s.officialRevenue)}</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Dana Member Ditahan Rekber</div>
-      <div class="kpi-val" style="color:#10b981;">${formatRupiah(s.memberEscrowHeld)}</div>
+      <div class="kpi-val" style="color:#059669;">${formatRupiah(s.memberEscrowHeld)}</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Estimasi Komisi Rekber</div>
@@ -59,7 +59,7 @@ function renderKpis() {
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Barang Menunggu ACC</div>
-      <div class="kpi-val" style="color:${s.pendingListings > 0 ? '#f87171' : '#fff'};">${s.pendingListings}</div>
+      <div class="kpi-val" style="color:${s.pendingListings > 0 ? '#dc2626' : '#111827'};">${s.pendingListings}</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Order Rekber Aktif</div>
@@ -98,39 +98,39 @@ function renderOrdersTab(box) {
           ${state.orders.map((o) => `
             <tr>
               <td>
-                <strong style="font-family:var(--font-display);color:#f6c453;">${escHtml(o.order_code)}</strong><br/>
+                <strong style="font-family:var(--font-display);color:#b45309;">${escHtml(o.order_code)}</strong><br/>
                 <span>${escHtml(o.product_title)}</span><br/>
                 <span class="badge ${o.product_source === 'OFFICIAL' ? 'badge-official' : 'badge-member'}" style="margin-top:4px;">${o.product_source}</span>
               </td>
               <td>
                 <strong>Pembeli:</strong> ${escHtml(o.buyer_name)}<br/>
-                <a href="${waLink(o.buyer_wa, `Halo ${o.buyer_name}, update pesanan ${o.order_code} di AIS Speed (CV Hasil USA).`)}" target="_blank" style="color:#10b981;font-weight:600;">WA Pembeli (${escHtml(o.buyer_wa)})</a><br/>
-                <span style="font-size:12px;color:#9ca3af;">${escHtml(o.buyer_address)}</span><br/>
+                <a href="${waLink(o.buyer_wa, `Halo ${o.buyer_name}, update pesanan ${o.order_code} di AIS Speed (CV Hasil USA).`)}" target="_blank" style="color:#059669;font-weight:700;">WA Pembeli (${escHtml(o.buyer_wa)})</a><br/>
+                <span style="font-size:12px;color:var(--text-secondary);">${escHtml(o.buyer_address)}</span><br/>
                 <hr style="border:0;border-top:1px solid var(--border-subtle);margin:6px 0;" />
                 <strong>Penjual:</strong> ${escHtml(o.seller_name)}<br/>
-                <a href="${waLink(o.seller_wa, `Halo ${o.seller_name}, order ${o.order_code} (${o.product_title}) di AIS Speed.`)}" target="_blank" style="color:#f6c453;font-weight:600;">WA Penjual (${escHtml(o.seller_wa)})</a><br/>
-                <span style="font-size:12px;color:#9ca3af;">Bank: ${escHtml(o.seller_bank_name)} · ${escHtml(o.seller_bank_account)}</span>
+                <a href="${waLink(o.seller_wa, `Halo ${o.seller_name}, order ${o.order_code} (${o.product_title}) di AIS Speed.`)}" target="_blank" style="color:#b45309;font-weight:700;">WA Penjual (${escHtml(o.seller_wa)})</a><br/>
+                <span style="font-size:12px;color:var(--text-secondary);">Bank: ${escHtml(o.seller_bank_name)} · ${escHtml(o.seller_bank_account)}</span>
               </td>
               <td>
                 Harga: <strong>${formatRupiah(o.item_price)}</strong><br/>
                 Biaya Rekber: <strong>${formatRupiah(o.escrow_fee)}</strong><br/>
-                Total Masuk: <strong style="color:#fff;">${formatRupiah(o.total_amount)}</strong><br/>
+                Total Masuk: <strong style="color:#111827;">${formatRupiah(o.total_amount)}</strong><br/>
                 ${o.product_source === 'MEMBER' ? `
-                  <div style="margin-top:6px;padding:6px 8px;background:var(--bg-slate);border-radius:6px;font-size:12px;">
+                  <div style="margin-top:6px;padding:6px 8px;background:var(--bg-slate);border:1px solid var(--border-subtle);border-radius:6px;font-size:12px;">
                     Potongan Seller: -${formatRupiah(o.seller_fee)}<br/>
-                    Beda Bank: ${o.interbank_fee > 0 ? `<span style="color:#f87171;">-${formatRupiah(o.interbank_fee)}</span>` : '<span style="color:#10b981;">Gratis (Sesama Bank)</span>'}<br/>
-                    <strong style="color:#10b981;">Cair ke Penjual: ${formatRupiah(o.seller_payout)}</strong>
+                    Beda Bank: ${o.interbank_fee > 0 ? `<span style="color:#dc2626;font-weight:600;">-${formatRupiah(o.interbank_fee)}</span>` : '<span style="color:#059669;font-weight:600;">Gratis (Sesama Bank)</span>'}<br/>
+                    <strong style="color:#059669;">Cair ke Penjual: ${formatRupiah(o.seller_payout)}</strong>
                   </div>
-                ` : '<div style="margin-top:6px;font-size:12px;color:#f6c453;">Stok Official (Masuk CV Hasil USA)</div>'}
+                ` : '<div style="margin-top:6px;font-size:12px;color:#b45309;font-weight:600;">Stok Official (Masuk CV Hasil USA)</div>'}
               </td>
               <td>
                 ${o.payment_proof_url
                   ? `<a href="${escHtml(o.payment_proof_url)}" target="_blank" class="btn btn-secondary btn-sm" style="margin-bottom:8px;">Lihat Bukti Transfer</a>`
-                  : `<span style="color:#9ca3af;font-size:12px;">Belum upload bukti</span>`}
+                  : `<span style="color:var(--text-muted);font-size:12px;">Belum upload bukti</span>`}
                 <div style="margin-top:6px;">
-                  <div style="font-size:12px;color:#9ca3af;">Metode: <strong>${o.shipping_method === 'PICK_UP' ? 'Request Pick-Up' : 'Drop-off Gerai'}</strong></div>
-                  <input class="ord-courier" data-code="${escHtml(o.order_code)}" value="${escHtml(o.courier || '')}" placeholder="Kurir (J&T Cargo/JNE)" style="width:155px;margin-top:4px;background:var(--bg-slate);border:1px solid var(--border-subtle);border-radius:6px;padding:6px 8px;font-size:12px;" /><br/>
-                  <input class="ord-resi" data-code="${escHtml(o.order_code)}" value="${escHtml(o.tracking_number || '')}" placeholder="Nomor Resi" style="width:155px;margin-top:4px;background:var(--bg-slate);border:1px solid var(--border-subtle);border-radius:6px;padding:6px 8px;font-size:12px;" />
+                  <div style="font-size:12px;color:var(--text-secondary);">Metode: <strong>${o.shipping_method === 'PICK_UP' ? 'Request Pick-Up' : 'Drop-off Gerai'}</strong></div>
+                  <input class="ord-courier" data-code="${escHtml(o.order_code)}" value="${escHtml(o.courier || '')}" placeholder="Kurir (J&T Cargo/JNE)" style="width:155px;margin-top:4px;background:var(--bg-slate);border:1px solid var(--border-strong);border-radius:6px;padding:6px 8px;font-size:12px;" /><br/>
+                  <input class="ord-resi" data-code="${escHtml(o.order_code)}" value="${escHtml(o.tracking_number || '')}" placeholder="Nomor Resi" style="width:155px;margin-top:4px;background:var(--bg-slate);border:1px solid var(--border-strong);border-radius:6px;padding:6px 8px;font-size:12px;" />
                 </div>
               </td>
               <td>

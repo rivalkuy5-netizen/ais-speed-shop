@@ -6,6 +6,7 @@ import { initDb, seedInitialData } from './db.js';
 import { createImageUpload } from './upload.js';
 import { createPublicRouter } from './routes/public.js';
 import { createAdminRouter } from './routes/admin.js';
+import { attachUser } from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -23,6 +24,7 @@ export function createApp({
 
   app.use(express.json({ limit: '2mb' }));
   app.use(cookieParser());
+  app.use(attachUser);
   app.use('/uploads', express.static(uploadDir));
   app.use(express.static(path.join(ROOT_DIR, 'public')));
 

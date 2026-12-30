@@ -3,6 +3,9 @@ import { apiFetch, escHtml, formatRupiah, waLink, ORDER_STATUS_LABEL } from './a
 const state = {
   settings: null,
   products: [],
+  user: null,
+  userOrders: [],
+  userListings: [],
   filters: {
     q: '',
     source_type: 'ALL',
@@ -31,6 +34,224 @@ document.querySelectorAll('.modal-backdrop').forEach((bg) => {
     if (e.target === bg) closeModal(bg.id);
   });
 });
+
+async function loadCurrentUser() {
+  try {
+    const data = await apiFetch('/api/auth/me');
+    state.user = data.user;
+    state.userOrders = data.orders || [];
+    state.userListings = data.listings || [];
+  } catch {
+    state.user = null;
+    state.userOrders = [];
+    state.userListings = [];
+  }
+  const btn = document.getElementById('btnOpenAccount');
+  if (state.user) {
+    const shortName = state.user.name.split(/\s+/)[0];
+    btn.textContent = `Akun: ${shortName}`;
+  } else {
+    btn.textContent = 'Masuk / Daftar';
+  }
+}
+
+function prefillSellForm() {
+  if (!state.user) return;
+  const f = document.getElementById('sellForm');
+  if (!f) return;
+  if (!f.seller_name.value) f.seller_name.value = state.user.name || '';
+  if (!f.seller_wa.value) f.seller_wa.value = state.user.phone_wa || '';
+  if (!f.location.value) f.location.value = state.user.city || '';
+  if (!f.seller_bank_name.value) f.seller_bank_name.value = state.user.bank_name || '';
+  if (!f.seller_bank_account.value) f.seller_bank_account.value = state.user.bank_account || '';
+}
+
+function openAccountModal(defaultMode = 'login') {
+  const titleEl = document.getElementById('accountModalTitle');
+  const body = document.getElementById('accountModalBody');
+
+  if (!state.user) {
+    titleEl.textContent = 'Masuk / Daftar Akun Member';
+    body.innerHTML = `
+      <div class="notice-box notice-emerald">
+        <strong>100% Opsional:</strong> Melihat katalog &amp; beli barang tetap bisa langsung <strong>tanpa login</strong>. Punya akun cuma bikin alamat/rekening otomatis terisi &amp; riwayat transaksi Rekber tersimpan rapi.
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:16px;">
+        <button class="tab-pill ${defaultMode === 'login' ? 'active' : ''}" id="accTabLogin">Masuk</button>
+        <button class="tab-pill ${defaultMode === 'register' ? 'active' : ''}" id="accTabRegister">Daftar Akun Baru</button>
+      </div>
+      <div id="accAlert" class="form-alert"></div>
+      <div id="accFormSlot"></div>
+    `;
+    const renderLogin = () => {
+      document.getElementById('accTabLogin').classList.add('active');
+      document.getElementById('accTabRegister').classList.remove('active');
+      document.getElementById('accFormSlot').innerHTML = `
+        <form id="memberLoginForm" class="form-grid" style="grid-template-columns:1fr;">
+          <div class="form-group">
+            <label>Email *</label>
+            <input name="email" type="email" required placeholder="nama@email.com" />
+          </div>
+          <div class="form-group">
+            <label>Password *</label>
+            <input name="password" type="password" required placeholder="Minimal 6 karakter" />
+          </div>
+          <button type="submit" class="btn btn-primary" style="width:100%;">Masuk Akun</button>
+        </form>
+      `;
+      document.getElementById('memberLoginForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const alertEl = document.getElementById('accAlert');
+        const fd = new FormData(e.target);
+        try {
+          await apiFetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: fd.get('email'), password: fd.get('password') }),
+          });
+          await loadCurrentUser();
+          openAccountModal();
+        } catch (err) {
+          alertEl.textContent = err.message;
+          alertEl.className = 'form-alert error';
+        }
+      });
+    };
+
+    const renderRegister = () => {
+      document.getElementById('accTabRegister').classList.add('active');
+      document.getElementById('accTabLogin').classList.remove('active');
+      document.getElementById('accFormSlot').innerHTML = `
+        <form id="memberRegForm" class="form-grid">
+          <div class="form-group">
+            <label>Nama Lengkap *</label>
+            <input name="name" required placeholder="Nama Anda" />
+          </div>
+          <div class="form-group">
+            <label>Nomor WhatsApp *</label>
+            <input name="phone_wa" required placeholder="0812xxxxxxxx" />
+          </div>
+          <div class="form-group">
+            <label>Email *</label>
+            <input name="email" type="email" required placeholder="nama@email.com" />
+          </div>
+          <div class="form-group">
+            <label>Password (min 6 karakter) *</label>
+            <input name="password" type="password" minlength="6" required />
+          </div>
+          <div class="form-group">
+            <label>Kota Domisili (opsional)</label>
+            <input name="city" placeholder="Contoh: Bekasi" />
+          </div>
+          <div class="form-group">
+            <label>Bank Pencairan (opsional)</label>
+            <input name="bank_name" placeholder="BCA / BRI / Mandiri" />
+          </div>
+          <div class="form-group full">
+            <label>Alamat Pengiriman Default (opsional)</label>
+            <input name="address" placeholder="Supaya checkout nanti langsung otomatis terisi" />
+          </div>
+          <div class="form-group full">
+            <label>No. Rekening &amp; Atas Nama (opsional)</label>
+            <input name="bank_account" placeholder="Supaya titip jual nanti langsung otomatis terisi" />
+          </div>
+          <div class="form-group full">
+            <button type="submit" class="btn btn-primary" style="width:100%;">Daftar Akun Sekarang</button>
+          </div>
+        </form>
+      `;
+      document.getElementById('memberRegForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const alertEl = document.getElementById('accAlert');
+        const fd = new FormData(e.target);
+        try {
+          await apiFetch('/api/auth/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(Object.fromEntries(fd.entries())),
+          });
+          await loadCurrentUser();
+          openAccountModal();
+        } catch (err) {
+          alertEl.textContent = err.message;
+          alertEl.className = 'form-alert error';
+        }
+      });
+    };
+
+    document.getElementById('accTabLogin').addEventListener('click', renderLogin);
+    document.getElementById('accTabRegister').addEventListener('click', renderRegister);
+    if (defaultMode === 'register') renderRegister();
+    else renderLogin();
+  } else {
+    const u = state.user;
+    titleEl.textContent = `Akun Member — ${u.name}`;
+    body.innerHTML = `
+      <div class="calc-box" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+        <div>
+          <strong style="font-size:16px;">${escHtml(u.name)}</strong> (${escHtml(u.email)})<br/>
+          <span style="font-size:13px;color:var(--text-secondary);">WA: ${escHtml(u.phone_wa)} · ${escHtml(u.city || 'Kota belum diisi')} · Bank: ${escHtml(u.bank_name || '-')}</span>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="btnMemberLogout">Keluar Akun</button>
+      </div>
+
+      <h3 style="font-family:var(--font-display);font-size:17px;margin:16px 0 8px;">Riwayat Pesanan Rekber Saya (${state.userOrders.length})</h3>
+      ${state.userOrders.length ? `
+        <div class="table-wrap" style="margin-bottom:16px;">
+          <table>
+            <thead><tr><th>Kode</th><th>Barang</th><th>Total</th><th>Status</th><th>Aksi</th></tr></thead>
+            <tbody>
+              ${state.userOrders.map((o) => `
+                <tr>
+                  <td><strong style="color:#b45309;font-family:var(--font-display);">${escHtml(o.order_code)}</strong></td>
+                  <td>${escHtml(o.product_title)}</td>
+                  <td>${formatRupiah(o.total_amount)}</td>
+                  <td>${escHtml(ORDER_STATUS_LABEL[o.status] || o.status)}</td>
+                  <td><button class="btn btn-ghost btn-sm btn-quick-track" data-code="${escHtml(o.order_code)}">Lacak</button></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      ` : `<p style="font-size:13px;color:var(--text-secondary);margin-bottom:16px;">Belum ada pesanan Rekber di akun ini.</p>`}
+
+      <h3 style="font-family:var(--font-display);font-size:17px;margin:16px 0 8px;">Barang Titip Jual Saya (${state.userListings.length})</h3>
+      ${state.userListings.length ? `
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Barang</th><th>Harga</th><th>Status Moderasi</th></tr></thead>
+            <tbody>
+              ${state.userListings.map((p) => `
+                <tr>
+                  <td><strong>${escHtml(p.title)}</strong></td>
+                  <td>${formatRupiah(p.price)}</td>
+                  <td><span class="badge badge-soft">${escHtml(p.status)}</span> ${p.reject_reason ? `<div style="font-size:12px;color:#dc2626;">${escHtml(p.reject_reason)}</div>` : ''}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      ` : `<p style="font-size:13px;color:var(--text-secondary);">Belum ada barang titip jual. Klik <strong>+ Jual Barang</strong> untuk mulai jualan gratis potongan 0%!</p>`}
+    `;
+
+    document.getElementById('btnMemberLogout').addEventListener('click', async () => {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+      await loadCurrentUser();
+      closeModal('modalAccount');
+    });
+
+    body.querySelectorAll('.btn-quick-track').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        closeModal('modalAccount');
+        document.getElementById('trackCodeInput').value = btn.dataset.code;
+        openModal('modalTrack');
+        trackOrder(btn.dataset.code);
+      });
+    });
+  }
+
+  openModal('modalAccount');
+}
 
 async function loadPublicSettings() {
   const { settings, stats } = await apiFetch('/api/settings/public');
@@ -71,7 +292,7 @@ async function loadProducts() {
   const grid = document.getElementById('productGrid');
 
   if (!products.length) {
-    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:48px 20px;background:var(--bg-paddock);border:1px solid var(--border-subtle);border-radius:12px;color:var(--text-secondary);">Belum ada barang yang cocok dengan filter ini. Coba reset filter atau cari kata kunci lain.</div>`;
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:48px 20px;background:#ffffff;border:1px solid var(--border-subtle);border-radius:12px;color:var(--text-secondary);">Belum ada barang yang cocok dengan filter ini. Coba reset filter atau cari kata kunci lain.</div>`;
     return;
   }
 
@@ -144,11 +365,11 @@ async function openProductDetail(id) {
           <span class="badge badge-soft">${escHtml(p.condition)}</span>
           <span class="badge badge-soft">${escHtml(p.bike_type)}</span>
         </div>
-        <h3 style="font-family:var(--font-display);font-size:22px;margin-bottom:6px;">${escHtml(p.title)}</h3>
+        <h3 style="font-family:var(--font-display);font-size:21px;margin-bottom:6px;color:var(--text-primary);">${escHtml(p.title)}</h3>
         <div style="font-size:13px;color:var(--text-secondary);margin-bottom:10px;">
-          Penjual: <strong style="color:#fff;">${escHtml(p.seller_name)}</strong> · ${escHtml(p.location)} · Stok: <strong>${p.stock}</strong>
+          Penjual: <strong style="color:var(--text-primary);">${escHtml(p.seller_name)}</strong> · ${escHtml(p.location)} · Stok: <strong>${p.stock}</strong>
         </div>
-        <p style="font-size:13.5px;color:#d1d5db;white-space:pre-line;">${escHtml(p.description)}</p>
+        <p style="font-size:13.5px;color:var(--text-secondary);white-space:pre-line;">${escHtml(p.description)}</p>
 
         <div class="calc-box">
           <div class="calc-row">
@@ -163,7 +384,7 @@ async function openProductDetail(id) {
             <span>Total Transfer Rekber</span>
             <span>${formatRupiah(f.totalAmount)}</span>
           </div>
-          <div style="font-size:12px;color:#9ca3af;margin-top:6px;">
+          <div style="font-size:12px;color:var(--text-muted);margin-top:6px;">
             * Belum termasuk ongkir — tarif kurir (J&amp;T Cargo / JNE / dll.) disepakati bersama Admin via WA setelah order.
           </div>
         </div>
@@ -187,18 +408,22 @@ async function openProductDetail(id) {
 
 function renderCheckoutForm(p) {
   const wrap = document.getElementById('checkoutContainer');
+  const u = state.user;
   wrap.innerHTML = `
     <div style="border-top:1px solid var(--border-strong);padding-top:18px;">
-      <h3 style="font-family:var(--font-display);font-size:18px;margin-bottom:12px;">Data Pembeli &amp; Pilihan Pengiriman</h3>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+        <h3 style="font-family:var(--font-display);font-size:18px;">Data Pembeli &amp; Pilihan Pengiriman</h3>
+        <span style="font-size:12px;color:var(--accent-emerald);font-weight:600;">${u ? `Auto-fill dari akun ${escHtml(u.name)}` : 'Langsung beli tanpa perlu login'}</span>
+      </div>
       <div id="checkoutAlert" class="form-alert"></div>
       <form id="checkoutForm" class="form-grid">
         <div class="form-group">
           <label>Nama Lengkap Pembeli *</label>
-          <input name="buyer_name" required placeholder="Nama Anda" />
+          <input name="buyer_name" required value="${escHtml(u?.name || '')}" placeholder="Nama Anda" />
         </div>
         <div class="form-group">
           <label>Nomor WhatsApp Aktif *</label>
-          <input name="buyer_wa" required placeholder="0812xxxxxxxx" />
+          <input name="buyer_wa" required value="${escHtml(u?.phone_wa || '')}" placeholder="0812xxxxxxxx" />
         </div>
         <div class="form-group">
           <label>Ekspedisi Pilihan *</label>
@@ -220,7 +445,7 @@ function renderCheckoutForm(p) {
         </div>
         <div class="form-group full">
           <label>Alamat Pengiriman Lengkap *</label>
-          <textarea name="buyer_address" rows="2" required placeholder="Jalan, RT/RW, Kecamatan, Kota, Kode Pos"></textarea>
+          <textarea name="buyer_address" rows="2" required placeholder="Jalan, RT/RW, Kecamatan, Kota, Kode Pos">${escHtml(u?.address || '')}</textarea>
         </div>
         <div class="form-group full">
           <label>Catatan (Ukuran Helm/Jaket, Tipe Motor, dll.)</label>
@@ -255,6 +480,7 @@ function renderCheckoutForm(p) {
         }),
       });
       loadProducts();
+      if (state.user) loadCurrentUser();
       renderPaymentInstructions(data.order, data.payment, p);
     } catch (err) {
       alertEl.textContent = err.message;
@@ -278,7 +504,7 @@ function renderPaymentInstructions(order, payment, product) {
     <div class="calc-box">
       <div class="calc-row">
         <span>Kode Transaksi Rekber</span>
-        <strong style="font-family:var(--font-display);font-size:18px;color:#f6c453;">${escHtml(order.order_code)}</strong>
+        <strong style="font-family:var(--font-display);font-size:18px;color:#b45309;">${escHtml(order.order_code)}</strong>
       </div>
       <div class="calc-row">
         <span>Barang</span>
@@ -291,9 +517,9 @@ function renderPaymentInstructions(order, payment, product) {
     </div>
 
     <div class="bank-official-card" style="margin-bottom:16px;">
-      <div style="font-size:12px;color:#9ca3af;">Transfer Resmi HANYA ke Rekening CV Hasil USA:</div>
+      <div style="font-size:12px;color:var(--text-secondary);">Transfer Resmi HANYA ke Rekening CV Hasil USA:</div>
       <div class="acct">${escHtml(payment.bank_name)} · ${escHtml(payment.bank_account)}</div>
-      <div style="font-size:14px;font-weight:700;color:#d99b26;">a.n. ${escHtml(payment.bank_holder)}</div>
+      <div style="font-size:14px;font-weight:700;color:#b45309;">a.n. ${escHtml(payment.bank_holder)}</div>
       ${payment.qris_image_url ? `<div style="margin-top:12px;"><img src="${escHtml(payment.qris_image_url)}" alt="QRIS Resmi CV Hasil USA" style="max-width:220px;border-radius:8px;border:1px solid var(--border-strong);" /></div>` : ''}
     </div>
 
@@ -338,7 +564,7 @@ async function loadTestimonials() {
       <div class="testi-author">
         <strong>${escHtml(t.buyer_name)} · ${escHtml(t.city)}</strong>
         <span>${escHtml(t.item_name)}</span><br/>
-        <span style="color:#10b981;font-weight:600;">Verified Rekber: ${escHtml(t.verified_code)}</span>
+        <span style="color:#059669;font-weight:700;">Verified Rekber: ${escHtml(t.verified_code)}</span>
       </div>
     </div>
   `).join('');
@@ -364,13 +590,13 @@ async function trackOrder(code) {
 
     resultEl.innerHTML = `
       <div class="calc-box">
-        <div class="calc-row"><span>Kode Rekber</span><strong style="color:#f6c453;font-family:var(--font-display);">${escHtml(o.order_code)}</strong></div>
+        <div class="calc-row"><span>Kode Rekber</span><strong style="color:#b45309;font-family:var(--font-display);">${escHtml(o.order_code)}</strong></div>
         <div class="calc-row"><span>Barang</span><strong>${escHtml(o.product_title)}</strong></div>
         <div class="calc-row"><span>Pembeli</span><span>${escHtml(o.buyer_name_masked)} (${escHtml(o.buyer_wa_masked)})</span></div>
         <div class="calc-row"><span>Total Rekber</span><strong>${formatRupiah(o.total_amount)}</strong></div>
         <div class="calc-row"><span>Ekspedisi / Metode</span><span>${escHtml(o.courier || '-')} (${o.shipping_method === 'PICK_UP' ? 'Request Pick-Up' : 'Drop-off Gerai'})</span></div>
         <div class="calc-row"><span>Nomor Resi</span><strong>${escHtml(o.tracking_number || 'Menunggu pengiriman')}</strong></div>
-        <div class="calc-row"><span>Status Saat Ini</span><strong style="color:#10b981;">${escHtml(ORDER_STATUS_LABEL[o.status] || o.status)}</strong></div>
+        <div class="calc-row"><span>Status Saat Ini</span><strong style="color:#059669;">${escHtml(ORDER_STATUS_LABEL[o.status] || o.status)}</strong></div>
       </div>
 
       ${o.status === 'CANCELLED'
@@ -384,12 +610,12 @@ async function trackOrder(code) {
       }
 
       ${o.status === 'SHIPPED' ? `
-        <div class="calc-box" style="border-color:rgba(16,185,129,0.4);">
-          <h4 style="font-family:var(--font-display);margin-bottom:8px;">Barang Sudah Sampai &amp; Sesuai?</h4>
-          <p style="font-size:12.5px;color:#9ca3af;margin-bottom:10px;">Masukkan <strong>4 digit terakhir nomor WA pembeli</strong> untuk verifikasi agar Admin AIS Speed bisa mencairkan dana ke penjual.</p>
+        <div class="calc-box" style="border-color:#6ee7b7;background:#ecfdf5;">
+          <h4 style="font-family:var(--font-display);margin-bottom:8px;color:#065f46;">Barang Sudah Sampai &amp; Sesuai?</h4>
+          <p style="font-size:12.5px;color:#047857;margin-bottom:10px;">Masukkan <strong>4 digit terakhir nomor WA pembeli</strong> untuk verifikasi agar Admin AIS Speed bisa mencairkan dana ke penjual.</p>
           <div id="confirmAlert" class="form-alert"></div>
           <form id="buyerConfirmForm" style="display:flex;gap:10px;flex-wrap:wrap;">
-            <input id="waLast4Input" maxlength="4" pattern="[0-9]{4}" required placeholder="4 digit akhir WA" style="width:170px;background:var(--bg-paddock);border:1px solid var(--border-strong);border-radius:8px;padding:9px 12px;" />
+            <input id="waLast4Input" maxlength="4" pattern="[0-9]{4}" required placeholder="4 digit akhir WA" style="width:170px;background:#ffffff;border:1px solid var(--border-strong);border-radius:8px;padding:9px 12px;" />
             <button type="submit" class="btn btn-emerald">Konfirmasi Barang Aman</button>
           </form>
         </div>
@@ -455,12 +681,17 @@ document.querySelectorAll('.tab-pill').forEach((btn) => {
 });
 
 ['btnOpenSell', 'btnHeroSell'].forEach((id) => {
-  document.getElementById(id).addEventListener('click', () => openModal('modalSell'));
+  document.getElementById(id).addEventListener('click', () => {
+    prefillSellForm();
+    openModal('modalSell');
+  });
 });
 
 ['btnOpenTrack', 'btnHeroTrack'].forEach((id) => {
   document.getElementById(id).addEventListener('click', () => openModal('modalTrack'));
 });
+
+document.getElementById('btnOpenAccount').addEventListener('click', () => openAccountModal('login'));
 
 document.getElementById('btnTryDemoTrack').addEventListener('click', () => {
   document.getElementById('trackCodeInput').value = 'AIS-2026-DEMO01';
@@ -497,6 +728,7 @@ document.getElementById('sellForm').addEventListener('submit', async (e) => {
     alertEl.textContent = res.message;
     alertEl.className = 'form-alert success';
     e.target.reset();
+    if (state.user) loadCurrentUser();
   } catch (err) {
     alertEl.textContent = err.message;
     alertEl.className = 'form-alert error';
@@ -504,5 +736,5 @@ document.getElementById('sellForm').addEventListener('submit', async (e) => {
 });
 
 // Init
-await loadPublicSettings();
+await Promise.all([loadPublicSettings(), loadCurrentUser()]);
 await Promise.all([loadProducts(), loadTestimonials()]);

@@ -260,3 +260,49 @@ test('Review Focus 3 & 4 & 5: Full Rekber E2E lifecycle, masked PII, 4-digit WA 
     await ctx.close();
   }
 });
+
+test('Optional Member Account: register, login, auto-linked order & listing in /api/auth/me', async () => {
+  const ctx = await startTestServer();
+  try {
+    const regRes = await fetch(`${ctx.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Biker Member',
+        email: 'biker@example.com',
+        phone_wa: '6281234569999',
+        city: 'Bekasi',
+        address: 'Jl. Kalimalang No. 10',
+        bank_name: 'BCA',
+        bank_account: '111222333 a.n. Biker Member',
+        password: 'password123',
+      }),
+    });
+    assert.equal(regRes.status, 201);
+    const cookie = regRes.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(cookie);
+
+    // Place order as logged-in member
+    const prod = (await (await fetch(`${ctx.baseUrl}/api/products`)).json()).products[0];
+    const ordRes = await fetch(`${ctx.baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        product_id: prod.id,
+        buyer_name: 'Biker Member',
+        buyer_wa: '6281234569999',
+        buyer_address: 'Jl. Kalimalang No. 10',
+      }),
+    });
+    assert.equal(ordRes.status, 201);
+
+    // Check /api/auth/me returns profile and linked order
+    const meRes = await fetch(`${ctx.baseUrl}/api/auth/me`, { headers: { Cookie: cookie } });
+    assert.equal(meRes.status, 200);
+    const me = await meRes.json();
+    assert.equal(me.user.email, 'biker@example.com');
+    assert.equal(me.orders.length, 1);
+  } finally {
+    await ctx.close();
+  }
+});

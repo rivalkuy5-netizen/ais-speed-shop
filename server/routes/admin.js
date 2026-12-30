@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import { getSettingsMap } from '../db.js';
-import { verifyPassword, createSession, destroySession, requireAdmin } from '../auth.js';
+import { hashPassword, verifyPassword, createSession, destroySession, requireAdmin } from '../auth.js';
 
 function slugify(text) {
   const base = String(text || 'part')
@@ -49,6 +49,19 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
 
   router.get('/me', requireAdmin, (req, res) => {
     res.json({ admin: req.admin });
+  });
+
+  router.post('/change-password', requireAdmin, (req, res) => {
+    const { current_password, new_password } = req.body || {};
+    if (!current_password || !new_password || String(new_password).length < 6) {
+      return res.status(400).json({ error: 'Password lama wajib diisi dan password baru minimal 6 karakter.' });
+    }
+    const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.admin.id);
+    if (!admin || !verifyPassword(current_password, admin.password_hash)) {
+      return res.status(403).json({ error: 'Password lama tidak cocok.' });
+    }
+    db.prepare('UPDATE admins SET password_hash = ? WHERE id = ?').run(hashPassword(new_password), admin.id);
+    return res.json({ message: 'Password admin berhasil diperbarui!' });
   });
 
   router.get('/summary', requireAdmin, (_req, res) => {

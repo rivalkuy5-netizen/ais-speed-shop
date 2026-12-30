@@ -466,6 +466,25 @@ function renderSettingsTab(box) {
         </div>
       </form>
     </div>
+
+    <div class="kpi-card" style="max-width:760px;margin-top:20px;">
+      <h3 style="font-family:var(--font-display);font-size:18px;margin-bottom:6px;">Keamanan: Ganti Password Admin</h3>
+      <p style="font-size:13px;color:var(--text-secondary);margin-bottom:14px;">Wajib ganti password default sebelum website dipublikasikan ke Google.</p>
+      <div id="pwAlert" class="form-alert"></div>
+      <form id="changePwForm" class="form-grid">
+        <div class="form-group">
+          <label>Password Lama *</label>
+          <input name="current_password" type="password" required />
+        </div>
+        <div class="form-group">
+          <label>Password Baru (min 6 karakter) *</label>
+          <input name="new_password" type="password" minlength="6" required />
+        </div>
+        <div class="form-group full">
+          <button type="submit" class="btn btn-secondary">Ubah Password Admin</button>
+        </div>
+      </form>
+    </div>
   `;
 
   document.getElementById('settingsForm').addEventListener('submit', async (e) => {
@@ -477,6 +496,28 @@ function renderSettingsTab(box) {
       alertEl.textContent = 'Pengaturan rekening & biaya Rekber berhasil diperbarui!';
       alertEl.className = 'form-alert success';
       await refreshAll();
+    } catch (err) {
+      alertEl.textContent = err.message;
+      alertEl.className = 'form-alert error';
+    }
+  });
+
+  document.getElementById('changePwForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const alertEl = document.getElementById('pwAlert');
+    const fd = new FormData(e.target);
+    try {
+      const res = await apiFetch('/api/admin/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          current_password: fd.get('current_password'),
+          new_password: fd.get('new_password'),
+        }),
+      });
+      alertEl.textContent = res.message;
+      alertEl.className = 'form-alert success';
+      e.target.reset();
     } catch (err) {
       alertEl.textContent = err.message;
       alertEl.className = 'form-alert error';

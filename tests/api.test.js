@@ -306,3 +306,44 @@ test('Optional Member Account: register, login, auto-linked order & listing in /
     await ctx.close();
   }
 });
+
+test('Production SEO & Security: /health, /robots.txt, dynamic /sitemap.xml, and admin change-password', async () => {
+  const ctx = await startTestServer();
+  try {
+    const h = await fetch(`${ctx.baseUrl}/health`);
+    assert.equal(h.status, 200);
+    assert.equal((await h.json()).ok, true);
+
+    const robots = await (await fetch(`${ctx.baseUrl}/robots.txt`)).text();
+    assert.ok(robots.includes('Disallow: /admin'));
+    assert.ok(robots.includes('Sitemap:'));
+
+    const sitemap = await (await fetch(`${ctx.baseUrl}/sitemap.xml`)).text();
+    assert.ok(sitemap.includes('<urlset'));
+    assert.ok(sitemap.includes('/?produk='));
+
+    const cookie = await loginAdmin(ctx.baseUrl);
+    const badPw = await fetch(`${ctx.baseUrl}/api/admin/change-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ current_password: 'wrong', new_password: 'newpassword123' }),
+    });
+    assert.equal(badPw.status, 403);
+
+    const okPw = await fetch(`${ctx.baseUrl}/api/admin/change-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ current_password: 'aisspeed2026', new_password: 'newpassword123' }),
+    });
+    assert.equal(okPw.status, 200);
+
+    const relogin = await fetch(`${ctx.baseUrl}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'newpassword123' }),
+    });
+    assert.equal(relogin.status, 200);
+  } finally {
+    await ctx.close();
+  }
+});

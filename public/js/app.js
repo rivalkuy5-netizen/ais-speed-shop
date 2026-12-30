@@ -803,3 +803,8 @@ document.getElementById('sellForm').addEventListener('submit', async (e) => {
 // Init
 await Promise.all([loadPublicSettings(), loadCurrentUser()]);
 await Promise.all([loadProducts(), loadTestimonials()]);
+
+const deepProdId = new URLSearchParams(window.location.search).get('produk');
+if (deepProdId && /^\d+$/.test(deepProdId)) {
+  openProductDetail(Number(deepProdId)).catch(() => {});
+}

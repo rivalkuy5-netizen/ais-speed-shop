@@ -23,11 +23,39 @@ export function createApp({
   const settingsUpload = createSettingsUpload(uploadDir);
   const app = express();
 
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '2mb' }));
   app.use(cookieParser());
   app.use(attachUser);
   app.use('/uploads', express.static(uploadDir));
   app.use(express.static(path.join(ROOT_DIR, 'public')));
+
+  app.get('/health', (_req, res) => {
+    res.json({ ok: true, service: 'ais-speed-shop', company: 'CV Hasil USA' });
+  });
+
+  app.get('/robots.txt', (req, res) => {
+    const base = process.env.SITE_URL || `${req.protocol}://${req.get('host')}`;
+    res.type('text/plain').send(
+      `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/admin\n\nSitemap: ${base}/sitemap.xml\n`
+    );
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const base = (process.env.SITE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    const products = db.prepare("SELECT id, slug, created_at FROM products WHERE status IN ('APPROVED', 'RESERVED') ORDER BY id DESC").all();
+    const today = new Date().toISOString().slice(0, 10);
+    const urls = [
+      `<url><loc>${base}/</loc><lastmod>${today}</lastmod><changefreq>daily</changefreq><priority>1.0</priority></url>`,
+      ...products.map((p) => {
+        const lastmod = String(p.created_at || today).slice(0, 10);
+        return `<url><loc>${base}/?produk=${p.id}</loc><lastmod>${lastmod}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`;
+      }),
+    ];
+    res.type('application/xml').send(
+      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>`
+    );
+  });
 
   app.use('/api', createPublicRouter(db, upload));
   app.use('/api/admin', createAdminRouter(db, upload, settingsUpload));

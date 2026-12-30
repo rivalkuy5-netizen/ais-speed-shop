@@ -74,16 +74,16 @@
           </div>
           <div class="hero-stats">
             <div>
-              <div class="stat-val" id="statTx">150+</div>
-              <div class="stat-lbl">Transaksi Rekber Sukses</div>
+              <div class="stat-val" id="statTx">0</div>
+              <div class="stat-lbl">Total Transaksi Rekber (Real)</div>
+            </div>
+            <div>
+              <div class="stat-val" id="statDone">0</div>
+              <div class="stat-lbl">Transaksi Selesai &amp; Cair</div>
             </div>
             <div>
               <div class="stat-val">100%</div>
               <div class="stat-lbl">Terkurasi Admin CV Hasil USA</div>
-            </div>
-            <div>
-              <div class="stat-val" id="statReviews">96+</div>
-              <div class="stat-lbl">Testimoni Bikers Asli</div>
             </div>
           </div>
         </div>
@@ -172,14 +172,27 @@
       </div>
     </section>
 
+    <section class="section" id="riwayat-transaksi" style="padding-top:12px;">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Riwayat Transaksi Rekber (Real-Time)</h2>
+            <p class="section-sub">Catatan transparan transaksi yang berjalan &amp; selesai di AIS Speed Shop — dimulai dari 0 tanpa data buatan (identitas pembeli disamarkan demi privasi).</p>
+          </div>
+          <div id="publicTxBadge" class="badge badge-soft">0 Total · 0 Berjalan · 0 Selesai</div>
+        </div>
+        <div id="publicHistoryContainer"></div>
+      </div>
+    </section>
+
     <section class="section testimonials-section">
       <div class="container">
         <div class="section-head">
           <div>
-            <h2 class="section-title">Bukti Transaksi &amp; Testimoni Bikers</h2>
+            <h2 class="section-title">Testimoni &amp; Ulasan Bikers</h2>
             <p class="section-sub">Setiap ulasan terhubung dengan kode transaksi Rekber terverifikasi CV Hasil USA.</p>
           </div>
-          <button class="btn btn-secondary btn-sm" id="btnTryDemoTrack">Coba Lacak Order Demo (AIS-2026-DEMO01)</button>
+          <button class="btn btn-secondary btn-sm" id="btnOpenTrackBottom">Lacak Kode Transaksi</button>
         </div>
         <div class="testi-grid" id="testiGrid"></div>
       </div>

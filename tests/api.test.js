@@ -347,3 +347,38 @@ test('Production SEO & Security: /health, /robots.txt, dynamic /sitemap.xml, and
     await ctx.close();
   }
 });
+
+test('Public Transaction History starts empty (0) and reflects real masked transactions live', async () => {
+  const ctx = await startTestServer();
+  try {
+    const emptyRes = await fetch(`${ctx.baseUrl}/api/orders/public-history`);
+    assert.equal(emptyRes.status, 200);
+    const emptyData = await emptyRes.json();
+    assert.equal(emptyData.summary.total_transactions, 0);
+    assert.equal(emptyData.transactions.length, 0);
+
+    // Create 1 real order
+    const prod = (await (await fetch(`${ctx.baseUrl}/api/products`)).json()).products[0];
+    const ordRes = await fetch(`${ctx.baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        product_id: prod.id,
+        buyer_name: 'Rizky Pratama',
+        buyer_wa: '6281234567890',
+        buyer_address: 'Jl. Rahasia 123',
+      }),
+    });
+    assert.equal(ordRes.status, 201);
+
+    const afterRes = await fetch(`${ctx.baseUrl}/api/orders/public-history`);
+    const afterData = await afterRes.json();
+    assert.equal(afterData.summary.total_transactions, 1);
+    assert.equal(afterData.summary.ongoing_transactions, 1);
+    assert.equal(afterData.transactions.length, 1);
+    assert.equal(afterData.transactions[0].buyer_name, undefined);
+    assert.ok(afterData.transactions[0].buyer_name_masked.includes('*'));
+  } finally {
+    await ctx.close();
+  }
+});

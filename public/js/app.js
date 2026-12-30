@@ -257,8 +257,8 @@ async function loadPublicSettings() {
   const { settings, stats } = await apiFetch('/api/settings/public');
   state.settings = settings;
 
-  document.getElementById('statTx').textContent = `${stats.completed_transactions}+`;
-  document.getElementById('statReviews').textContent = `${stats.verified_reviews}+`;
+  document.getElementById('statTx').textContent = String(stats.total_transactions ?? 0);
+  document.getElementById('statDone').textContent = String(stats.completed_transactions ?? 0);
   document.getElementById('footerHours').textContent = `Jam Operasional: ${settings.operating_hours}`;
   document.getElementById('footerBankAcct').textContent = `${settings.bank_name} · ${settings.bank_account}`;
   document.getElementById('footerBankHolder').textContent = `a.n. ${settings.bank_holder}`;
@@ -545,6 +545,8 @@ function renderCheckoutForm(p) {
         }),
       });
       loadProducts();
+      loadPublicHistory();
+      loadPublicSettings();
       if (state.user) loadCurrentUser();
       renderPaymentInstructions(data.order, data.payment, p);
     } catch (err) {
@@ -616,6 +618,71 @@ function renderPaymentInstructions(order, payment, product) {
       alertEl.textContent = err.message;
       alertEl.className = 'form-alert error';
     }
+  });
+}
+
+async function loadPublicHistory() {
+  const data = await apiFetch('/api/orders/public-history');
+  const sum = data.summary;
+  const badge = document.getElementById('publicTxBadge');
+  if (badge) {
+    badge.textContent = `${sum.total_transactions} Total · ${sum.ongoing_transactions} Berjalan · ${sum.completed_transactions} Selesai`;
+  }
+  const box = document.getElementById('publicHistoryContainer');
+  if (!box) return;
+
+  if (!data.transactions.length) {
+    box.innerHTML = `
+      <div class="kpi-card" style="text-align:center;padding:32px 20px;">
+        <div style="font-family:var(--font-display);font-size:18px;color:var(--text-primary);margin-bottom:6px;">Belum Ada Transaksi Tercatat (0)</div>
+        <p style="font-size:13.5px;color:var(--text-secondary);max-width:560px;margin:0 auto;">
+          Riwayat transaksi sengaja dimulai dari kosong agar 100% real &amp; transparan. Setiap transaksi Rekber baru akan langsung tercatat otomatis di sini.
+        </p>
+      </div>
+    `;
+    return;
+  }
+
+  box.innerHTML = `
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Kode Rekber</th>
+            <th>Barang</th>
+            <th>Pembeli</th>
+            <th>Nominal</th>
+            <th>Ekspedisi</th>
+            <th>Status Real-Time</th>
+            <th>Aksi</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${data.transactions.map((t) => `
+            <tr>
+              <td><strong style="font-family:var(--font-display);color:#b45309;">${escHtml(t.order_code)}</strong><br/><span style="font-size:11.5px;color:var(--text-muted);">${escHtml(String(t.created_at || '').slice(0, 16))}</span></td>
+              <td>
+                <strong>${escHtml(t.product_title)}</strong><br/>
+                <span class="badge ${t.product_source === 'OFFICIAL' ? 'badge-official' : 'badge-member'}" style="margin-top:3px;">${t.product_source === 'OFFICIAL' ? 'Official AIS' : 'Titip Jual'}</span>
+              </td>
+              <td>${escHtml(t.buyer_name_masked)}</td>
+              <td><strong>${formatRupiah(t.total_amount)}</strong></td>
+              <td>${escHtml(t.courier || '-')}</td>
+              <td><span class="badge badge-soft">${escHtml(ORDER_STATUS_LABEL[t.status] || t.status)}</span></td>
+              <td><button class="btn btn-ghost btn-sm btn-pub-track" data-code="${escHtml(t.order_code)}">Lacak</button></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  box.querySelectorAll('.btn-pub-track').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.getElementById('trackCodeInput').value = btn.dataset.code;
+      openModal('modalTrack');
+      trackOrder(btn.dataset.code);
+    });
   });
 }
 
@@ -752,17 +819,12 @@ document.querySelectorAll('.tab-pill').forEach((btn) => {
   });
 });
 
-['btnOpenTrack', 'btnHeroTrack'].forEach((id) => {
-  document.getElementById(id).addEventListener('click', () => openModal('modalTrack'));
+['btnOpenTrack', 'btnHeroTrack', 'btnOpenTrackBottom'].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('click', () => openModal('modalTrack'));
 });
 
 document.getElementById('btnOpenAccount').addEventListener('click', () => openAccountModal('login'));
-
-document.getElementById('btnTryDemoTrack').addEventListener('click', () => {
-  document.getElementById('trackCodeInput').value = 'AIS-2026-DEMO01';
-  openModal('modalTrack');
-  trackOrder('AIS-2026-DEMO01');
-});
 
 document.getElementById('trackForm').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -802,7 +864,7 @@ document.getElementById('sellForm').addEventListener('submit', async (e) => {
 
 // Init
 await Promise.all([loadPublicSettings(), loadCurrentUser()]);
-await Promise.all([loadProducts(), loadTestimonials()]);
+await Promise.all([loadProducts(), loadPublicHistory(), loadTestimonials()]);
 
 const deepProdId = new URLSearchParams(window.location.search).get('produk');
 if (deepProdId && /^\d+$/.test(deepProdId)) {

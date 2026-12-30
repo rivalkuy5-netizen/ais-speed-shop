@@ -165,7 +165,9 @@ export function createPublicRouter(db, upload) {
 
   router.get('/settings/public', (_req, res) => {
     const s = getSettingsMap(db);
+    const totalTransactions = db.prepare("SELECT COUNT(*) c FROM orders WHERE status != 'CANCELLED'").get().c;
     const totalCompleted = db.prepare("SELECT COUNT(*) c FROM orders WHERE status = 'COMPLETED'").get().c;
+    const totalOngoing = db.prepare("SELECT COUNT(*) c FROM orders WHERE status NOT IN ('COMPLETED', 'CANCELLED')").get().c;
     const totalProducts = db.prepare("SELECT COUNT(*) c FROM products WHERE status IN ('APPROVED', 'RESERVED')").get().c;
     const totalTestimonials = db.prepare('SELECT COUNT(*) c FROM testimonials').get().c;
 
@@ -190,10 +192,46 @@ export function createPublicRouter(db, upload) {
         bgm_enabled: s.bgm_enabled !== '0',
       },
       stats: {
-        completed_transactions: 148 + totalCompleted,
+        total_transactions: totalTransactions,
+        completed_transactions: totalCompleted,
+        ongoing_transactions: totalOngoing,
         active_listings: totalProducts,
-        verified_reviews: 92 + totalTestimonials,
+        verified_reviews: totalTestimonials,
       },
+    });
+  });
+
+  router.get('/orders/public-history', (_req, res) => {
+    const rows = db.prepare(`
+      SELECT o.order_code, o.buyer_name, o.item_price, o.total_amount, o.courier,
+             o.status, o.created_at, o.updated_at,
+             p.title AS product_title, p.source_type AS product_source
+      FROM orders o
+      JOIN products p ON p.id = o.product_id
+      ORDER BY o.id DESC
+      LIMIT 30
+    `).all();
+
+    const totalTransactions = db.prepare("SELECT COUNT(*) c FROM orders WHERE status != 'CANCELLED'").get().c;
+    const completedTransactions = db.prepare("SELECT COUNT(*) c FROM orders WHERE status = 'COMPLETED'").get().c;
+    const ongoingTransactions = db.prepare("SELECT COUNT(*) c FROM orders WHERE status NOT IN ('COMPLETED', 'CANCELLED')").get().c;
+
+    res.json({
+      summary: {
+        total_transactions: totalTransactions,
+        completed_transactions: completedTransactions,
+        ongoing_transactions: ongoingTransactions,
+      },
+      transactions: rows.map((r) => ({
+        order_code: r.order_code,
+        buyer_name_masked: maskName(r.buyer_name),
+        product_title: r.product_title,
+        product_source: r.product_source,
+        total_amount: r.total_amount,
+        courier: r.courier,
+        status: r.status,
+        created_at: r.created_at,
+      })),
     });
   });
 

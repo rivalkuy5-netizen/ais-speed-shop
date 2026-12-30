@@ -1,0 +1,16 @@
+{
+  "name": "ais-speed-marketplace",
+  "version": "1.0.0",
+  "description": "AIS Speed by CV Hasil USA — Automotive Sparepart & Riding Apparel Marketplace with Rekber Escrow",
+  "type": "module",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.7.0",
+    "cookie-parser": "^1.4.7",
+    "express": "^4.21.2",
+    "multer": "^1.4.5-lts.1"
+  }
+}

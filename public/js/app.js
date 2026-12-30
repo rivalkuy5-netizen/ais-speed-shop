@@ -1,0 +1,508 @@
+import { apiFetch, escHtml, formatRupiah, waLink, ORDER_STATUS_LABEL } from './api.js';
+
+const state = {
+  settings: null,
+  products: [],
+  filters: {
+    q: '',
+    source_type: 'ALL',
+    category: 'ALL',
+    bike_type: 'ALL',
+    condition: 'ALL',
+    sort: 'newest',
+  },
+};
+
+function openModal(id) {
+  document.getElementById(id).classList.add('open');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeModal(id) {
+  document.getElementById(id).classList.remove('open');
+  document.body.style.overflow = '';
+}
+
+document.querySelectorAll('[data-close]').forEach((btn) => {
+  btn.addEventListener('click', () => closeModal(btn.dataset.close));
+});
+document.querySelectorAll('.modal-backdrop').forEach((bg) => {
+  bg.addEventListener('click', (e) => {
+    if (e.target === bg) closeModal(bg.id);
+  });
+});
+
+async function loadPublicSettings() {
+  const { settings, stats } = await apiFetch('/api/settings/public');
+  state.settings = settings;
+
+  document.getElementById('statTx').textContent = `${stats.completed_transactions}+`;
+  document.getElementById('statReviews').textContent = `${stats.verified_reviews}+`;
+  document.getElementById('footerHours').textContent = `Jam Operasional: ${settings.operating_hours}`;
+  document.getElementById('footerBankAcct').textContent = `${settings.bank_name} · ${settings.bank_account}`;
+  document.getElementById('footerBankHolder').textContent = `a.n. ${settings.bank_holder}`;
+  document.getElementById('sellMainBankName').textContent = settings.bank_name;
+
+  const waHref = waLink(
+    settings.admin_wa,
+    `Halo Admin ${settings.brand_name} (${settings.company_name}), saya mau tanya soal katalog / rekber.`
+  );
+  document.getElementById('floatingWa').href = waHref;
+
+  const sellerFeeText = settings.seller_fee_percent > 0
+    ? `${settings.seller_fee_percent}%`
+    : '0% (GRATIS sementara)';
+
+  document.getElementById('feeSummaryBar').innerHTML = `
+    <span><strong>Aturan Biaya Transparan:</strong> Stok Official AIS <strong>${settings.official_free_fee ? 'GRATIS Rekber' : 'Standar'}</strong> · Titip Jual Member <strong>${settings.fee_low_percent}%</strong> (&lt; ${formatRupiah(settings.fee_threshold)}, min ${formatRupiah(settings.fee_min)}) &amp; <strong>${settings.fee_high_percent}%</strong> (&ge; ${formatRupiah(settings.fee_threshold)}) · Potongan Penjual <strong>${sellerFeeText}</strong>.</span>
+    <span>Pencairan Dana: <strong>Sesama ${escHtml(settings.bank_name)} Gratis</strong> / Beda Bank <strong>-${formatRupiah(settings.interbank_fee)}</strong> (ditanggung penerima).</span>
+  `;
+}
+
+async function loadProducts() {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(state.filters)) {
+    if (v && v !== 'ALL') params.set(k, v);
+  }
+  const { products } = await apiFetch(`/api/products?${params.toString()}`);
+  state.products = products;
+
+  document.getElementById('catalogCount').textContent = `${products.length} Barang Tersedia`;
+  const grid = document.getElementById('productGrid');
+
+  if (!products.length) {
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:48px 20px;background:var(--bg-paddock);border:1px solid var(--border-subtle);border-radius:12px;color:var(--text-secondary);">Belum ada barang yang cocok dengan filter ini. Coba reset filter atau cari kata kunci lain.</div>`;
+    return;
+  }
+
+  grid.innerHTML = products.map((p) => {
+    const isReserved = p.status === 'RESERVED' || p.stock < 1;
+    const srcBadge = p.source_type === 'OFFICIAL'
+      ? '<span class="badge badge-official">Official AIS</span>'
+      : '<span class="badge badge-member">Titip Jual Verified</span>';
+    const rightBadge = isReserved
+      ? '<span class="badge badge-reserved">Dibooking</span>'
+      : `<span class="badge badge-soft">${escHtml(p.condition)}</span>`;
+
+    return `
+      <article class="product-card" data-id="${p.id}">
+        <div class="product-media">
+          <img src="${escHtml(p.image_url)}" alt="${escHtml(p.title)}" loading="lazy" />
+          <div class="card-badges">
+            ${srcBadge}
+            ${rightBadge}
+          </div>
+        </div>
+        <div class="product-body">
+          <div class="product-meta-row">
+            <span>${escHtml(p.category)}</span>
+            <span>&bull;</span>
+            <span>${escHtml(p.bike_type)}</span>
+          </div>
+          <h3 class="product-title">${escHtml(p.title)}</h3>
+          <div class="product-price">${formatRupiah(p.price)}</div>
+          <div class="product-foot">
+            <span>${escHtml(p.location)}</span>
+            <span>${isReserved ? 'Sedang Rekber' : `Stok: ${p.stock}`}</span>
+          </div>
+        </div>
+      </article>
+    `;
+  }).join('');
+
+  grid.querySelectorAll('.product-card').forEach((card) => {
+    card.addEventListener('click', () => openProductDetail(Number(card.dataset.id)));
+  });
+}
+
+async function openProductDetail(id) {
+  const { product: p } = await apiFetch(`/api/products/${id}`);
+  const s = state.settings;
+  const f = p.fee_preview;
+  const isReserved = p.status !== 'APPROVED' || p.stock < 1;
+
+  document.getElementById('detailModalTitle').textContent = p.source_type === 'OFFICIAL'
+    ? 'Stok Resmi AIS Speed (CV Hasil USA)'
+    : 'Barang Titip Jual Terverifikasi';
+
+  const body = document.getElementById('detailModalBody');
+  body.innerHTML = `
+    <div class="detail-grid">
+      <div>
+        <div class="detail-img">
+          <img src="${escHtml(p.image_url)}" alt="${escHtml(p.title)}" />
+        </div>
+        <div class="notice-box notice-emerald" style="margin-top:12px;">
+          <strong>Garansi Rekber CV Hasil USA:</strong> Uang Anda aman 100% di rekening resmi perusahaan. Penjual baru dibayar setelah barang diterima sesuai deskripsi.
+        </div>
+      </div>
+      <div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          ${p.source_type === 'OFFICIAL'
+            ? '<span class="badge badge-official">Official AIS Speed</span>'
+            : '<span class="badge badge-member">Titip Jual Lolos Cek Admin</span>'}
+          <span class="badge badge-soft">${escHtml(p.condition)}</span>
+          <span class="badge badge-soft">${escHtml(p.bike_type)}</span>
+        </div>
+        <h3 style="font-family:var(--font-display);font-size:22px;margin-bottom:6px;">${escHtml(p.title)}</h3>
+        <div style="font-size:13px;color:var(--text-secondary);margin-bottom:10px;">
+          Penjual: <strong style="color:#fff;">${escHtml(p.seller_name)}</strong> · ${escHtml(p.location)} · Stok: <strong>${p.stock}</strong>
+        </div>
+        <p style="font-size:13.5px;color:#d1d5db;white-space:pre-line;">${escHtml(p.description)}</p>
+
+        <div class="calc-box">
+          <div class="calc-row">
+            <span>Harga Barang</span>
+            <strong>${formatRupiah(f.itemPrice)}</strong>
+          </div>
+          <div class="calc-row">
+            <span>Biaya Rekber CV Hasil USA ${p.source_type === 'OFFICIAL' && s.official_free_fee ? '(Official Gratis)' : (f.itemPrice >= s.fee_threshold ? `(${s.fee_high_percent}%)` : `(${s.fee_low_percent}%, min ${formatRupiah(s.fee_min)})`)}</span>
+            <strong>${f.escrowFee === 0 ? 'GRATIS (Rp0)' : formatRupiah(f.escrowFee)}</strong>
+          </div>
+          <div class="calc-row total">
+            <span>Total Transfer Rekber</span>
+            <span>${formatRupiah(f.totalAmount)}</span>
+          </div>
+          <div style="font-size:12px;color:#9ca3af;margin-top:6px;">
+            * Belum termasuk ongkir — tarif kurir (J&amp;T Cargo / JNE / dll.) disepakati bersama Admin via WA setelah order.
+          </div>
+        </div>
+
+        ${isReserved
+          ? `<button class="btn btn-secondary" disabled style="width:100%;opacity:0.65;cursor:not-allowed;">Barang Sedang Dibooking Pembeli Lain</button>`
+          : `<button class="btn btn-primary" id="btnStartCheckout" style="width:100%;">Beli Aman via Rekber (${formatRupiah(f.totalAmount)})</button>`
+        }
+      </div>
+    </div>
+    <div id="checkoutContainer" style="margin-top:20px;"></div>
+  `;
+
+  openModal('modalDetail');
+
+  const btnCheckout = document.getElementById('btnStartCheckout');
+  if (btnCheckout) {
+    btnCheckout.addEventListener('click', () => renderCheckoutForm(p));
+  }
+}
+
+function renderCheckoutForm(p) {
+  const wrap = document.getElementById('checkoutContainer');
+  wrap.innerHTML = `
+    <div style="border-top:1px solid var(--border-strong);padding-top:18px;">
+      <h3 style="font-family:var(--font-display);font-size:18px;margin-bottom:12px;">Data Pembeli &amp; Pilihan Pengiriman</h3>
+      <div id="checkoutAlert" class="form-alert"></div>
+      <form id="checkoutForm" class="form-grid">
+        <div class="form-group">
+          <label>Nama Lengkap Pembeli *</label>
+          <input name="buyer_name" required placeholder="Nama Anda" />
+        </div>
+        <div class="form-group">
+          <label>Nomor WhatsApp Aktif *</label>
+          <input name="buyer_wa" required placeholder="0812xxxxxxxx" />
+        </div>
+        <div class="form-group">
+          <label>Ekspedisi Pilihan *</label>
+          <select name="courier">
+            <option value="J&T Cargo">J&amp;T Cargo (Cocok Part Berat)</option>
+            <option value="JNE Trucking (JTR)">JNE Trucking (JTR)</option>
+            <option value="JNE Reguler">JNE Reguler</option>
+            <option value="J&T Express">J&amp;T Express</option>
+            <option value="SiCepat">SiCepat</option>
+            <option value="Indah Cargo">Indah Cargo</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Metode Serah Paket Penjual *</label>
+          <select name="shipping_method">
+            <option value="DROP_OFF">Penjual Antar ke Gerai (Drop-off)</option>
+            <option value="PICK_UP">Request Pick-Up Kurir ke Penjual</option>
+          </select>
+        </div>
+        <div class="form-group full">
+          <label>Alamat Pengiriman Lengkap *</label>
+          <textarea name="buyer_address" rows="2" required placeholder="Jalan, RT/RW, Kecamatan, Kota, Kode Pos"></textarea>
+        </div>
+        <div class="form-group full">
+          <label>Catatan (Ukuran Helm/Jaket, Tipe Motor, dll.)</label>
+          <input name="notes" placeholder="Opsional — misal: ukuran L / motor NMAX 2022" />
+        </div>
+        <div class="form-group full">
+          <button type="submit" class="btn btn-primary" style="width:100%;">Kunci Stok &amp; Buat Transaksi Rekber</button>
+        </div>
+      </form>
+    </div>
+  `;
+
+  wrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+  document.getElementById('checkoutForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const alertEl = document.getElementById('checkoutAlert');
+    alertEl.className = 'form-alert';
+    const fd = new FormData(e.target);
+    try {
+      const data = await apiFetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          product_id: p.id,
+          buyer_name: fd.get('buyer_name'),
+          buyer_wa: fd.get('buyer_wa'),
+          buyer_address: fd.get('buyer_address'),
+          notes: fd.get('notes'),
+          courier: fd.get('courier'),
+          shipping_method: fd.get('shipping_method'),
+        }),
+      });
+      loadProducts();
+      renderPaymentInstructions(data.order, data.payment, p);
+    } catch (err) {
+      alertEl.textContent = err.message;
+      alertEl.className = 'form-alert error';
+    }
+  });
+}
+
+function renderPaymentInstructions(order, payment, product) {
+  const body = document.getElementById('detailModalBody');
+  const waConfirmUrl = waLink(
+    payment.admin_wa,
+    `Halo Admin AIS Speed (CV Hasil USA), saya sudah buat order Rekber:\nKode: ${order.order_code}\nBarang: ${product.title}\nTotal Transfer: ${formatRupiah(order.total_amount)}\nMohon info konfirmasi & ongkir ya Bos.`
+  );
+
+  body.innerHTML = `
+    <div class="notice-box notice-emerald">
+      <strong>Stok Berhasil Dikunci!</strong> Simpan kode tracking di bawah ini untuk memantau status Rekber Anda.
+    </div>
+
+    <div class="calc-box">
+      <div class="calc-row">
+        <span>Kode Transaksi Rekber</span>
+        <strong style="font-family:var(--font-display);font-size:18px;color:#f6c453;">${escHtml(order.order_code)}</strong>
+      </div>
+      <div class="calc-row">
+        <span>Barang</span>
+        <strong>${escHtml(product.title)}</strong>
+      </div>
+      <div class="calc-row total">
+        <span>Total Transfer ke Rekber</span>
+        <span>${formatRupiah(order.total_amount)}</span>
+      </div>
+    </div>
+
+    <div class="bank-official-card" style="margin-bottom:16px;">
+      <div style="font-size:12px;color:#9ca3af;">Transfer Resmi HANYA ke Rekening CV Hasil USA:</div>
+      <div class="acct">${escHtml(payment.bank_name)} · ${escHtml(payment.bank_account)}</div>
+      <div style="font-size:14px;font-weight:700;color:#d99b26;">a.n. ${escHtml(payment.bank_holder)}</div>
+      ${payment.qris_image_url ? `<div style="margin-top:12px;"><img src="${escHtml(payment.qris_image_url)}" alt="QRIS Resmi CV Hasil USA" style="max-width:220px;border-radius:8px;border:1px solid var(--border-strong);" /></div>` : ''}
+    </div>
+
+    <div id="proofAlert" class="form-alert"></div>
+    <form id="proofForm" class="form-grid" style="margin-bottom:14px;">
+      <div class="form-group full">
+        <label>Upload Bukti Transfer (JPG/PNG/WEBP) *</label>
+        <input type="file" name="proof" accept="image/jpeg,image/png,image/webp" required />
+      </div>
+      <div class="form-group full" style="display:flex;flex-direction:row;gap:10px;flex-wrap:wrap;">
+        <button type="submit" class="btn btn-primary" style="flex:1;">Kirim Bukti Transfer</button>
+        <a href="${waConfirmUrl}" target="_blank" rel="noopener" class="btn btn-emerald" style="flex:1;">Konfirmasi ke WA Admin</a>
+      </div>
+    </form>
+  `;
+
+  document.getElementById('proofForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const alertEl = document.getElementById('proofAlert');
+    const fd = new FormData(e.target);
+    try {
+      const res = await apiFetch(`/api/orders/${order.order_code}/proof`, {
+        method: 'POST',
+        body: fd,
+      });
+      alertEl.textContent = res.message;
+      alertEl.className = 'form-alert success';
+    } catch (err) {
+      alertEl.textContent = err.message;
+      alertEl.className = 'form-alert error';
+    }
+  });
+}
+
+async function loadTestimonials() {
+  const { testimonials } = await apiFetch('/api/testimonials');
+  const grid = document.getElementById('testiGrid');
+  grid.innerHTML = testimonials.map((t) => `
+    <div class="testi-card">
+      <div class="testi-stars">${'★'.repeat(t.rating || 5)}</div>
+      <p class="testi-text">"${escHtml(t.comment)}"</p>
+      <div class="testi-author">
+        <strong>${escHtml(t.buyer_name)} · ${escHtml(t.city)}</strong>
+        <span>${escHtml(t.item_name)}</span><br/>
+        <span style="color:#10b981;font-weight:600;">Verified Rekber: ${escHtml(t.verified_code)}</span>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function trackOrder(code) {
+  const alertEl = document.getElementById('trackAlert');
+  const resultEl = document.getElementById('trackResult');
+  alertEl.className = 'form-alert';
+  resultEl.innerHTML = '';
+
+  try {
+    const { order: o } = await apiFetch(`/api/orders/${encodeURIComponent(code.trim().toUpperCase())}`);
+    const steps = [
+      { key: 'WAITING_PAYMENT', label: '1. Order Dibuat — Menunggu Pembayaran' },
+      { key: 'PROOF_UPLOADED', label: '2. Bukti Transfer Diterima — Verifikasi Admin' },
+      { key: 'FUNDS_HELD', label: '3. Dana Diamankan di Rekber CV Hasil USA' },
+      { key: 'SHIPPED', label: '4. Barang Dikirim Ekspedisi' },
+      { key: 'BUYER_CONFIRMED', label: '5. Pembeli Konfirmasi Aman — Proses Pencairan Admin' },
+      { key: 'COMPLETED', label: '6. Selesai — Dana Cair ke Penjual' },
+    ];
+    const orderIdx = steps.findIndex((st) => st.key === o.status);
+
+    resultEl.innerHTML = `
+      <div class="calc-box">
+        <div class="calc-row"><span>Kode Rekber</span><strong style="color:#f6c453;font-family:var(--font-display);">${escHtml(o.order_code)}</strong></div>
+        <div class="calc-row"><span>Barang</span><strong>${escHtml(o.product_title)}</strong></div>
+        <div class="calc-row"><span>Pembeli</span><span>${escHtml(o.buyer_name_masked)} (${escHtml(o.buyer_wa_masked)})</span></div>
+        <div class="calc-row"><span>Total Rekber</span><strong>${formatRupiah(o.total_amount)}</strong></div>
+        <div class="calc-row"><span>Ekspedisi / Metode</span><span>${escHtml(o.courier || '-')} (${o.shipping_method === 'PICK_UP' ? 'Request Pick-Up' : 'Drop-off Gerai'})</span></div>
+        <div class="calc-row"><span>Nomor Resi</span><strong>${escHtml(o.tracking_number || 'Menunggu pengiriman')}</strong></div>
+        <div class="calc-row"><span>Status Saat Ini</span><strong style="color:#10b981;">${escHtml(ORDER_STATUS_LABEL[o.status] || o.status)}</strong></div>
+      </div>
+
+      ${o.status === 'CANCELLED'
+        ? `<div class="form-alert error">Transaksi ini dibatalkan / direfund oleh Admin AIS Speed.</div>`
+        : `<div class="timeline">
+            ${steps.map((st, idx) => {
+              const cls = idx < orderIdx ? 'done' : idx === orderIdx ? 'current' : '';
+              return `<div class="tl-item ${cls}"><span class="tl-dot"></span><span>${st.label}</span></div>`;
+            }).join('')}
+          </div>`
+      }
+
+      ${o.status === 'SHIPPED' ? `
+        <div class="calc-box" style="border-color:rgba(16,185,129,0.4);">
+          <h4 style="font-family:var(--font-display);margin-bottom:8px;">Barang Sudah Sampai &amp; Sesuai?</h4>
+          <p style="font-size:12.5px;color:#9ca3af;margin-bottom:10px;">Masukkan <strong>4 digit terakhir nomor WA pembeli</strong> untuk verifikasi agar Admin AIS Speed bisa mencairkan dana ke penjual.</p>
+          <div id="confirmAlert" class="form-alert"></div>
+          <form id="buyerConfirmForm" style="display:flex;gap:10px;flex-wrap:wrap;">
+            <input id="waLast4Input" maxlength="4" pattern="[0-9]{4}" required placeholder="4 digit akhir WA" style="width:170px;background:var(--bg-paddock);border:1px solid var(--border-strong);border-radius:8px;padding:9px 12px;" />
+            <button type="submit" class="btn btn-emerald">Konfirmasi Barang Aman</button>
+          </form>
+        </div>
+      ` : ''}
+    `;
+
+    const confirmForm = document.getElementById('buyerConfirmForm');
+    if (confirmForm) {
+      confirmForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const cAlert = document.getElementById('confirmAlert');
+        try {
+          const res = await apiFetch(`/api/orders/${encodeURIComponent(o.order_code)}/confirm`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ wa_last4: document.getElementById('waLast4Input').value }),
+          });
+          cAlert.textContent = res.message;
+          cAlert.className = 'form-alert success';
+          setTimeout(() => trackOrder(o.order_code), 900);
+        } catch (err) {
+          cAlert.textContent = err.message;
+          cAlert.className = 'form-alert error';
+        }
+      });
+    }
+  } catch (err) {
+    alertEl.textContent = err.message;
+    alertEl.className = 'form-alert error';
+  }
+}
+
+// Event bindings
+let searchTimer;
+document.getElementById('searchInput').addEventListener('input', (e) => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    state.filters.q = e.target.value;
+    loadProducts();
+  }, 220);
+});
+
+document.querySelectorAll('.tab-pill').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-pill').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.filters.source_type = btn.dataset.source;
+    loadProducts();
+  });
+});
+
+['filterCategory', 'filterBike', 'filterCondition', 'filterSort'].forEach((id) => {
+  const map = {
+    filterCategory: 'category',
+    filterBike: 'bike_type',
+    filterCondition: 'condition',
+    filterSort: 'sort',
+  };
+  document.getElementById(id).addEventListener('change', (e) => {
+    state.filters[map[id]] = e.target.value;
+    loadProducts();
+  });
+});
+
+['btnOpenSell', 'btnHeroSell'].forEach((id) => {
+  document.getElementById(id).addEventListener('click', () => openModal('modalSell'));
+});
+
+['btnOpenTrack', 'btnHeroTrack'].forEach((id) => {
+  document.getElementById(id).addEventListener('click', () => openModal('modalTrack'));
+});
+
+document.getElementById('btnTryDemoTrack').addEventListener('click', () => {
+  document.getElementById('trackCodeInput').value = 'AIS-2026-DEMO01';
+  openModal('modalTrack');
+  trackOrder('AIS-2026-DEMO01');
+});
+
+document.getElementById('trackForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  trackOrder(document.getElementById('trackCodeInput').value);
+});
+
+document.getElementById('sellBankInput').addEventListener('input', (e) => {
+  if (!state.settings) return;
+  const val = e.target.value.trim().toLowerCase();
+  const main = state.settings.bank_name.trim().toLowerCase();
+  const notice = document.getElementById('sellBankNotice');
+  if (val && val === main) {
+    notice.className = 'notice-box notice-emerald';
+    notice.innerHTML = `Mantap! Sesama bank <strong>${escHtml(state.settings.bank_name)}</strong> — pencairan dana <strong>GRATIS (Rp0)</strong> tanpa potongan transfer.`;
+  } else if (val) {
+    notice.className = 'notice-box';
+    notice.innerHTML = `Rekening beda bank (${escHtml(e.target.value.trim().toUpperCase())} vs ${escHtml(state.settings.bank_name)}) — biaya transfer antarbank <strong>-${formatRupiah(state.settings.interbank_fee)}</strong> ditanggung penerima saat pencairan.`;
+  }
+});
+
+document.getElementById('sellForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const alertEl = document.getElementById('sellAlert');
+  alertEl.className = 'form-alert';
+  const fd = new FormData(e.target);
+  try {
+    const res = await apiFetch('/api/products/submit', { method: 'POST', body: fd });
+    alertEl.textContent = res.message;
+    alertEl.className = 'form-alert success';
+    e.target.reset();
+  } catch (err) {
+    alertEl.textContent = err.message;
+    alertEl.className = 'form-alert error';
+  }
+});
+
+// Init
+await loadPublicSettings();
+await Promise.all([loadProducts(), loadTestimonials()]);

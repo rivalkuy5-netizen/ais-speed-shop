@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AIS Speed by CV Hasil USA — Marketplace Sparepart & Apparel Motor Aman via Rekber</title>
+  <meta name="description" content="Jual beli sparepart motor, part racing, dan apparel riding 100% aman dengan sistem Rekening Bersama resmi oleh CV Hasil USA." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="brand">
+        <div class="brand-mark">AIS</div>
+        <div class="brand-text">
+          <span class="brand-title">AIS SPEED</span>
+          <span class="brand-sub">by CV Hasil USA</span>
+        </div>
+      </a>
+
+      <div class="header-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="searchInput" type="search" placeholder="Cari knalpot, kaliper, helm, velg, lokasi..." aria-label="Cari produk" />
+      </div>
+
+      <div class="header-actions">
+        <button class="btn btn-ghost btn-sm" id="btnOpenTrack">Lacak Pesanan</button>
+        <button class="btn btn-primary btn-sm" id="btnOpenSell">+ Jual Barang</button>
+        <a href="/admin" class="btn btn-secondary btn-sm">Admin</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <img src="/assets/hero_paddock.jpg" alt="AIS Speed Motorsport Paddock Garage" class="hero-bg" />
+      <div class="hero-scrim"></div>
+      <div class="container">
+        <div class="hero-content">
+          <div class="hero-kicker">REKBER RESMI OTOMOTIF · CV HASIL USA</div>
+          <h1>Jual Beli Sparepart &amp; Apparel Motor Tanpa Takut Ketipu.</h1>
+          <p class="hero-lead">
+            Beli stok resmi AIS Speed atau titip jual part motor milikmu. Setiap transaksi ditengahi langsung oleh <strong>CV Hasil USA</strong> — dana aman sampai barang diterima sesuai kondisi.
+          </p>
+          <div class="hero-cta">
+            <a href="#katalog" class="btn btn-primary">Lihat Katalog Part</a>
+            <button class="btn btn-secondary" id="btnHeroSell">Titip Jual Gratis (0%)</button>
+            <button class="btn btn-ghost" id="btnHeroTrack">Cek Kode Rekber</button>
+          </div>
+          <div class="hero-stats">
+            <div>
+              <div class="stat-val" id="statTx">150+</div>
+              <div class="stat-lbl">Transaksi Rekber Sukses</div>
+            </div>
+            <div>
+              <div class="stat-val">100%</div>
+              <div class="stat-lbl">Terkurasi Admin CV Hasil USA</div>
+            </div>
+            <div>
+              <div class="stat-val" id="statReviews">96+</div>
+              <div class="stat-lbl">Testimoni Bikers Asli</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="trust-section">
+      <div class="container">
+        <div class="steps-grid">
+          <div class="step-card">
+            <div class="step-num">01</div>
+            <div>
+              <h3>Dana Masuk ke Rekber Resmi</h3>
+              <p>Pembeli transfer ke 1 rekening resmi atas nama <strong>CV Hasil USA</strong>. Bukan langsung ke penjual.</p>
+            </div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">02</div>
+            <div>
+              <h3>Penjual Kirim &amp; Input Resi</h3>
+              <p>Setelah dana diverifikasi aman, penjual kirim barang via J&amp;T Cargo / JNE (drop-off atau pick-up).</p>
+            </div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">03</div>
+            <div>
+              <h3>Barang Sesuai, Dana Cair</h3>
+              <p>Pembeli cek barang &amp; konfirmasi aman, barulah Admin AIS Speed mencairkan dana ke penjual.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="fee-bar" id="feeSummaryBar">
+          <span><strong>Aturan Biaya Transparan:</strong> Stok Official AIS <strong>GRATIS Rekber</strong> · Titip Jual Member <strong>2%</strong> (&lt; Rp500rb, min Rp10rb) &amp; <strong>3%</strong> (&ge; Rp500rb) · Potongan Titip Jual sementara <strong>0%</strong>.</span>
+          <span>Transfer Pencairan: <strong>Sesama Bank Gratis</strong> / Beda Bank <strong>-Rp6.500</strong> (ditanggung penerima).</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="katalog">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Katalog Paddock AIS Speed</h2>
+            <p class="section-sub">Semua barang titip jual member wajib lolos cek &amp; ACC Admin sebelum tampil.</p>
+          </div>
+          <div id="catalogCount" class="badge badge-soft">Memuat katalog...</div>
+        </div>
+
+        <div class="filter-bar">
+          <div class="source-tabs" role="tablist">
+            <button class="tab-pill active" data-source="ALL">Semua</button>
+            <button class="tab-pill" data-source="OFFICIAL">Official AIS</button>
+            <button class="tab-pill" data-source="MEMBER">Titip Jual Member</button>
+          </div>
+          <select id="filterCategory" class="filter-select" aria-label="Filter kategori">
+            <option value="ALL">Semua Kategori</option>
+            <option value="Knalpot & Performa">Knalpot &amp; Performa</option>
+            <option value="Kaki-Kaki & Rem">Kaki-Kaki &amp; Rem</option>
+            <option value="Sparepart Mesin">Sparepart Mesin</option>
+            <option value="Helm & Apparel">Helm &amp; Apparel</option>
+            <option value="Aksesoris">Aksesoris</option>
+          </select>
+          <select id="filterBike" class="filter-select" aria-label="Filter tipe motor">
+            <option value="ALL">Semua Tipe Motor</option>
+            <option value="Universal">Universal</option>
+            <option value="Matic">Matic</option>
+            <option value="Sport / Naked">Sport / Naked</option>
+            <option value="Bebek / Underbone">Bebek / Underbone</option>
+            <option value="Trail / Supermoto">Trail / Supermoto</option>
+          </select>
+          <select id="filterCondition" class="filter-select" aria-label="Filter kondisi">
+            <option value="ALL">Semua Kondisi</option>
+            <option value="Baru">Baru</option>
+            <option value="Bekas Mulus">Bekas Mulus</option>
+            <option value="Copotan Original">Copotan Original</option>
+          </select>
+          <select id="filterSort" class="filter-select" aria-label="Urutkan">
+            <option value="newest">Terbaru</option>
+            <option value="price_asc">Harga Termurah</option>
+            <option value="price_desc">Harga Tertinggi</option>
+          </select>
+        </div>
+
+        <div class="product-grid" id="productGrid"></div>
+      </div>
+    </section>
+
+    <section class="section testimonials-section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Bukti Transaksi &amp; Testimoni Bikers</h2>
+            <p class="section-sub">Setiap ulasan terhubung dengan kode transaksi Rekber terverifikasi CV Hasil USA.</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" id="btnTryDemoTrack">Coba Lacak Order Demo (AIS-2026-DEMO01)</button>
+        </div>
+        <div class="testi-grid" id="testiGrid"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-box">
+          <h4>AIS SPEED by CV Hasil USA</h4>
+          <p>Platform jual-beli sparepart motor &amp; apparel riding dengan sistem Rekber resmi satu pintu. Transparan, aman, dan diawasi langsung oleh tim CV Hasil USA.</p>
+          <p style="margin-top:10px;font-size:12.5px;" id="footerHours">Jam Operasional: Senin–Minggu, 08.00–22.00 WIB</p>
+        </div>
+        <div class="footer-box">
+          <h4>Rekening Resmi Rekber (Anti-Clone)</h4>
+          <div class="bank-official-card" id="footerBankCard">
+            <div style="font-size:12px;color:#9ca3af;">Hanya transfer ke 1 rekening resmi ini:</div>
+            <div class="acct" id="footerBankAcct">BCA · 7820-4419-08</div>
+            <div style="font-size:13px;font-weight:600;color:#d99b26;" id="footerBankHolder">a.n. CV HASIL USA</div>
+          </div>
+        </div>
+        <div class="footer-box">
+          <h4>Pengiriman &amp; Bantuan</h4>
+          <p>Mendukung Drop-off gerai maupun Request Pick-Up via <strong>J&amp;T Cargo, JNE, J&amp;T Express, SiCepat, dan Indah Cargo</strong>. Tarif ongkir disepakati bersama Admin via WA setelah order.</p>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>&copy; 2026 AIS Speed by CV Hasil USA. Seluruh transaksi dilindungi protokol Rekber resmi.</span>
+        <a href="/admin" style="color:#d99b26;font-weight:600;">Masuk Panel Admin Bos &rarr;</a>
+      </div>
+    </div>
+  </footer>
+
+  <a id="floatingWa" class="wa-float" href="#" target="_blank" rel="noopener">
+    <span>Chat Admin WA</span>
+  </a>
+
+  <!-- Modal Detail & Checkout -->
+  <div class="modal-backdrop" id="modalDetail">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="detailModalTitle">Detail Barang</h2>
+        <button class="modal-close" data-close="modalDetail">&times;</button>
+      </div>
+      <div class="modal-body" id="detailModalBody"></div>
+    </div>
+  </div>
+
+  <!-- Modal Jual Barang -->
+  <div class="modal-backdrop" id="modalSell">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>Titip Jual Barang di AIS Speed</h2>
+        <button class="modal-close" data-close="modalSell">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="notice-box notice-emerald">
+          <strong>Promo Masa Pertumbuhan:</strong> Potongan komisi titip jual untuk penjual sementara <strong>0% (GRATIS)</strong>! Barang akan dicek Admin AIS Speed dulu sebelum tayang agar katalog tetap bersih &amp; bebas tipu-tipu.
+        </div>
+        <div id="sellAlert" class="form-alert"></div>
+        <form id="sellForm" class="form-grid">
+          <div class="form-group full">
+            <label>Nama Barang / Part Motor *</label>
+            <input name="title" required placeholder="Contoh: Shockbreaker RCB SB-2 330mm Bekas NMAX" />
+          </div>
+          <div class="form-group">
+            <label>Kategori *</label>
+            <select name="category" required>
+              <option value="Knalpot & Performa">Knalpot &amp; Performa</option>
+              <option value="Kaki-Kaki & Rem">Kaki-Kaki &amp; Rem</option>
+              <option value="Sparepart Mesin">Sparepart Mesin</option>
+              <option value="Helm & Apparel">Helm &amp; Apparel</option>
+              <option value="Aksesoris">Aksesoris</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Tipe Motor *</label>
+            <select name="bike_type" required>
+              <option value="Universal">Universal</option>
+              <option value="Matic">Matic</option>
+              <option value="Sport / Naked">Sport / Naked</option>
+              <option value="Bebek / Underbone">Bebek / Underbone</option>
+              <option value="Trail / Supermoto">Trail / Supermoto</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Kondisi *</label>
+            <select name="condition" required>
+              <option value="Bekas Mulus">Bekas Mulus</option>
+              <option value="Copotan Original">Copotan Original</option>
+              <option value="Baru">Baru</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Harga Jual (Rp) *</label>
+            <input name="price" type="number" min="10000" step="1000" required placeholder="Contoh: 1200000" />
+          </div>
+          <div class="form-group">
+            <label>Kota / Lokasi Barang *</label>
+            <input name="location" required placeholder="Contoh: Bandung, Jawa Barat" />
+          </div>
+          <div class="form-group">
+            <label>Foto Barang (JPG/PNG/WEBP, maks 5MB) *</label>
+            <input name="image" type="file" accept="image/jpeg,image/png,image/webp" required />
+          </div>
+          <div class="form-group full">
+            <label>Deskripsi, Kelengkapan &amp; Catatan Minus Jujur *</label>
+            <textarea name="description" rows="3" required placeholder="Jelaskan kelengkapan, pemakaian, dan minus (jika ada) secara jujur agar tidak terjadi komplain rekber..."></textarea>
+          </div>
+          <div class="form-group">
+            <label>Nama Penjual *</label>
+            <input name="seller_name" required placeholder="Nama lengkap / panggilan" />
+          </div>
+          <div class="form-group">
+            <label>Nomor WhatsApp Penjual *</label>
+            <input name="seller_wa" required placeholder="0812xxxxxxxx" />
+          </div>
+          <div class="form-group">
+            <label>Bank Tujuan Pencairan *</label>
+            <input name="seller_bank_name" id="sellBankInput" required placeholder="Contoh: BCA / BRI / Mandiri / BNI" />
+          </div>
+          <div class="form-group">
+            <label>No. Rekening &amp; Atas Nama *</label>
+            <input name="seller_bank_account" required placeholder="1234567890 a.n. Nama Anda" />
+          </div>
+          <div class="form-group full">
+            <div class="notice-box" id="sellBankNotice">
+              Pencairan sesama bank <strong id="sellMainBankName">BCA</strong> <strong>GRATIS (Rp0)</strong>. Transfer beda bank dipotong <strong>Rp6.500</strong> (ditanggung penerima).
+            </div>
+          </div>
+          <div class="form-group full">
+            <button type="submit" class="btn btn-primary" style="width:100%;">Ajukan Barang ke Admin AIS Speed</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Lacak Pesanan -->
+  <div class="modal-backdrop" id="modalTrack">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>Lacak Transaksi Rekber</h2>
+        <button class="modal-close" data-close="modalTrack">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="trackForm" style="display:flex;gap:10px;margin-bottom:16px;">
+          <input id="trackCodeInput" required placeholder="Masukkan kode (contoh: AIS-2026-DEMO01)" style="flex:1;background:var(--bg-slate);border:1px solid var(--border-strong);border-radius:8px;padding:11px 14px;text-transform:uppercase;" />
+          <button type="submit" class="btn btn-primary">Lacak</button>
+        </form>
+        <div id="trackAlert" class="form-alert"></div>
+        <div id="trackResult"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

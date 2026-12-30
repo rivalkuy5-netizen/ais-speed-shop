@@ -19,6 +19,8 @@ export const DEFAULT_SETTINGS = {
   interbank_fee: '6500',
   seller_fee_percent: '0',
   official_free_fee: '1',
+  bgm_url: '/assets/bgm_paddock.mp3',
+  bgm_enabled: '1',
 };
 
 export function initDb(dbPath) {

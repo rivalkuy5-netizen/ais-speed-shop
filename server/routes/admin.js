@@ -23,7 +23,7 @@ const VALID_ORDER_STATUS = new Set([
   'CANCELLED',
 ]);
 
-export function createAdminRouter(db, upload) {
+export function createAdminRouter(db, upload, settingsUpload = upload) {
   const router = express.Router();
 
   router.post('/login', (req, res) => {
@@ -238,23 +238,35 @@ export function createAdminRouter(db, upload) {
     res.json({ settings: getSettingsMap(db) });
   });
 
-  router.put('/settings', requireAdmin, upload.single('qris_image'), (req, res) => {
-    const allowedKeys = [
-      'brand_name', 'company_name', 'bank_name', 'bank_account', 'bank_holder',
-      'admin_wa', 'operating_hours', 'fee_low_percent', 'fee_high_percent',
-      'fee_threshold', 'fee_min', 'interbank_fee', 'seller_fee_percent', 'official_free_fee',
-    ];
-    const upsert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
-    for (const k of allowedKeys) {
-      if (req.body && req.body[k] !== undefined) {
-        upsert.run(k, String(req.body[k]).trim());
+  router.put(
+    '/settings',
+    requireAdmin,
+    (req, res, next) => settingsUpload.fields([
+      { name: 'qris_image', maxCount: 1 },
+      { name: 'bgm_file', maxCount: 1 },
+    ])(req, res, next),
+    (req, res) => {
+      const allowedKeys = [
+        'brand_name', 'company_name', 'bank_name', 'bank_account', 'bank_holder',
+        'admin_wa', 'operating_hours', 'fee_low_percent', 'fee_high_percent',
+        'fee_threshold', 'fee_min', 'interbank_fee', 'seller_fee_percent',
+        'official_free_fee', 'bgm_enabled',
+      ];
+      const upsert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+      for (const k of allowedKeys) {
+        if (req.body && req.body[k] !== undefined) {
+          upsert.run(k, String(req.body[k]).trim());
+        }
       }
+      if (req.files?.qris_image?.[0]) {
+        upsert.run('qris_image_url', `/uploads/${req.files.qris_image[0].filename}`);
+      }
+      if (req.files?.bgm_file?.[0]) {
+        upsert.run('bgm_url', `/uploads/${req.files.bgm_file[0].filename}`);
+      }
+      res.json({ settings: getSettingsMap(db) });
     }
-    if (req.file) {
-      upsert.run('qris_image_url', `/uploads/${req.file.filename}`);
-    }
-    res.json({ settings: getSettingsMap(db) });
-  });
+  );
 
   return router;
 }

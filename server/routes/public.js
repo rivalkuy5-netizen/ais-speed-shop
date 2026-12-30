@@ -186,6 +186,8 @@ export function createPublicRouter(db, upload) {
         interbank_fee: Number(s.interbank_fee),
         seller_fee_percent: Number(s.seller_fee_percent),
         official_free_fee: s.official_free_fee === '1',
+        bgm_url: s.bgm_url || '/assets/bgm_paddock.mp3',
+        bgm_enabled: s.bgm_enabled !== '0',
       },
       stats: {
         completed_transactions: 148 + totalCompleted,

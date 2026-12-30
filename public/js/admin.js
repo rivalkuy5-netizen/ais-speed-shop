@@ -450,6 +450,17 @@ function renderSettingsTab(box) {
             <option value="0" ${s.official_free_fee === '0' ? 'selected' : ''}>Tidak — Kenakan Biaya Rekber Standar</option>
           </select>
         </div>
+        <div class="form-group">
+          <label>Musik Backsound Website</label>
+          <select name="bgm_enabled">
+            <option value="1" ${s.bgm_enabled !== '0' ? 'selected' : ''}>Aktif (Putar Otomatis + Tombol Mute)</option>
+            <option value="0" ${s.bgm_enabled === '0' ? 'selected' : ''}>Nonaktif (Matikan Musik)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Ganti Lagu Backsound (MP3/M4A/WAV, maks 10MB)</label>
+          <input name="bgm_file" type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/ogg,audio/mp4" />
+        </div>
         <div class="form-group full">
           <button type="submit" class="btn btn-primary">Simpan Pengaturan Toko</button>
         </div>

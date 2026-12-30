@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import { initDb, seedInitialData } from './db.js';
-import { createImageUpload } from './upload.js';
+import { createImageUpload, createSettingsUpload } from './upload.js';
 import { createPublicRouter } from './routes/public.js';
 import { createAdminRouter } from './routes/admin.js';
 import { attachUser } from './auth.js';
@@ -20,6 +20,7 @@ export function createApp({
   if (seed) seedInitialData(db);
 
   const upload = createImageUpload(uploadDir);
+  const settingsUpload = createSettingsUpload(uploadDir);
   const app = express();
 
   app.use(express.json({ limit: '2mb' }));
@@ -29,7 +30,7 @@ export function createApp({
   app.use(express.static(path.join(ROOT_DIR, 'public')));
 
   app.use('/api', createPublicRouter(db, upload));
-  app.use('/api/admin', createAdminRouter(db, upload));
+  app.use('/api/admin', createAdminRouter(db, upload, settingsUpload));
 
   app.get('/admin', (_req, res) => {
     res.sendFile(path.join(ROOT_DIR, 'public', 'admin.html'));

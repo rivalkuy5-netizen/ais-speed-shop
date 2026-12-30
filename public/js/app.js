@@ -278,6 +278,71 @@ async function loadPublicSettings() {
     <span><strong>Aturan Biaya Transparan:</strong> Stok Official AIS <strong>${settings.official_free_fee ? 'GRATIS Rekber' : 'Standar'}</strong> · Titip Jual Member <strong>${settings.fee_low_percent}%</strong> (&lt; ${formatRupiah(settings.fee_threshold)}, min ${formatRupiah(settings.fee_min)}) &amp; <strong>${settings.fee_high_percent}%</strong> (&ge; ${formatRupiah(settings.fee_threshold)}) · Potongan Penjual <strong>${sellerFeeText}</strong>.</span>
     <span>Pencairan Dana: <strong>Sesama ${escHtml(settings.bank_name)} Gratis</strong> / Beda Bank <strong>-${formatRupiah(settings.interbank_fee)}</strong> (ditanggung penerima).</span>
   `;
+
+  initPaddockBgm(settings);
+}
+
+let bgmInitialized = false;
+function initPaddockBgm(settings) {
+  if (bgmInitialized) return;
+  bgmInitialized = true;
+  const audio = document.getElementById('paddockBgm');
+  const btn = document.getElementById('bgmToggle');
+  const lbl = document.getElementById('bgmLabel');
+  if (!audio || !btn || !settings.bgm_enabled || !settings.bgm_url) return;
+
+  audio.src = settings.bgm_url;
+  audio.volume = 0.25;
+  btn.style.display = 'inline-flex';
+
+  const syncUi = () => {
+    const playing = !audio.paused && !audio.muted;
+    btn.classList.toggle('playing', playing);
+    lbl.textContent = playing ? 'Musik: ON' : 'Musik: OFF';
+  };
+
+  const userMuted = localStorage.getItem('ais_bgm_muted') === '1';
+
+  const tryStart = async () => {
+    if (localStorage.getItem('ais_bgm_muted') === '1') {
+      syncUi();
+      return;
+    }
+    try {
+      await audio.play();
+      syncUi();
+      cleanupUnlock();
+    } catch {
+      syncUi();
+    }
+  };
+
+  const unlockHandler = () => tryStart();
+  const cleanupUnlock = () => {
+    window.removeEventListener('pointerdown', unlockHandler);
+    window.removeEventListener('keydown', unlockHandler);
+  };
+
+  if (!userMuted) {
+    tryStart();
+    window.addEventListener('pointerdown', unlockHandler, { passive: true });
+    window.addEventListener('keydown', unlockHandler, { passive: true });
+  } else {
+    syncUi();
+  }
+
+  btn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    cleanupUnlock();
+    if (audio.paused) {
+      localStorage.setItem('ais_bgm_muted', '0');
+      try { await audio.play(); } catch {}
+    } else {
+      audio.pause();
+      localStorage.setItem('ais_bgm_muted', '1');
+    }
+    syncUi();
+  });
 }
 
 async function loadProducts() {

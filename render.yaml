@@ -10,4 +10,4 @@ services:
       - key: PORT
         value: 3456
       - key: SITE_URL
-        value: https://ais-speed-shop.onrender.com
+        value: https://aisspeedshops.my.id

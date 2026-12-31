@@ -5,11 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../server/app.js';
 
-function startTestServer() {
+async function startTestServer() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ais-speed-test-'));
   const dbPath = path.join(tmpDir, 'test.db');
   const uploadDir = path.join(tmpDir, 'uploads');
-  const { app, db } = createApp({ dbPath, uploadDir, seed: true });
+  const { app, db } = await createApp({ dbPath, databaseUrl: '', uploadDir, seed: true });
   return new Promise((resolve) => {
     const server = app.listen(0, () => {
       const { port } = server.address();
@@ -19,8 +19,8 @@ function startTestServer() {
         db,
         tmpDir,
         close: () => new Promise((r) => {
-          server.close(() => {
-            db.close();
+          server.close(async () => {
+            await db.close();
             fs.rmSync(tmpDir, { recursive: true, force: true });
             r();
           });
@@ -75,7 +75,7 @@ test('Review Focus 1: Double-buy on 1-of-1 MEMBER part atomically locks stock (2
     const statuses = [r1.status, r2.status].sort();
     assert.deepEqual(statuses, [201, 409]);
 
-    const prodRow = ctx.db.prepare('SELECT stock, status FROM products WHERE id = ?').get(target.id);
+    const prodRow = await ctx.db.get('SELECT stock, status FROM products WHERE id = ?', target.id);
     assert.equal(prodRow.stock, 0);
     assert.equal(prodRow.status, 'RESERVED');
   } finally {
@@ -240,7 +240,7 @@ test('Review Focus 3 & 4 & 5: Full Rekber E2E lifecycle, masked PII, 4-digit WA 
         buyer_address: 'Jakarta',
       }),
     })).json();
-    assert.equal(ctx.db.prepare('SELECT stock FROM products WHERE id = ?').get(member2.id).stock, 0);
+    assert.equal((await ctx.db.get('SELECT stock FROM products WHERE id = ?', member2.id)).stock, 0);
 
     // Cancel twice -> stock must restore to 1 (not 2!)
     await fetch(`${ctx.baseUrl}/api/admin/orders/${cOrd.order.order_code}`, {
@@ -253,7 +253,7 @@ test('Review Focus 3 & 4 & 5: Full Rekber E2E lifecycle, masked PII, 4-digit WA 
       headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({ status: 'CANCELLED' }),
     });
-    const restored = ctx.db.prepare('SELECT stock, status FROM products WHERE id = ?').get(member2.id);
+    const restored = await ctx.db.get('SELECT stock, status FROM products WHERE id = ?', member2.id);
     assert.equal(restored.stock, 1);
     assert.equal(restored.status, 'APPROVED');
   } finally {

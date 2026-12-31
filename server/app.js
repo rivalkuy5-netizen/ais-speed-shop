@@ -4,6 +4,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import { initDb, seedInitialData } from './db.js';
 import { createImageUpload, createSettingsUpload } from './upload.js';
+import { isSupabaseStorageEnabled } from './storage.js';
 import { createPublicRouter } from './routes/public.js';
 import { createAdminRouter } from './routes/admin.js';
 import { attachUser } from './auth.js';
@@ -11,13 +12,14 @@ import { attachUser } from './auth.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 
-export function createApp({
+export async function createApp({
   dbPath = path.join(ROOT_DIR, 'data', 'ais_speed.db'),
+  databaseUrl = process.env.DATABASE_URL,
   uploadDir = path.join(ROOT_DIR, 'uploads'),
   seed = true,
 } = {}) {
-  const db = initDb(dbPath);
-  if (seed) seedInitialData(db);
+  const db = await initDb({ dbPath, databaseUrl });
+  if (seed) await seedInitialData(db);
 
   const upload = createImageUpload(uploadDir);
   const settingsUpload = createSettingsUpload(uploadDir);
@@ -31,13 +33,19 @@ export function createApp({
   app.use(express.static(path.join(ROOT_DIR, 'public')));
 
   app.get('/health', (_req, res) => {
-    res.json({ ok: true, service: 'ais-speed-shop', company: 'CV Hasil USA' });
+    res.json({
+      ok: true,
+      service: 'ais-speed-shop',
+      company: 'CV Hasil USA',
+      database: db.isPostgres ? 'postgres' : 'sqlite',
+      storage: isSupabaseStorageEnabled() ? 'supabase' : 'local',
+    });
   });
 
   function getBaseUrl(req) {
     const host = req.get('host');
     if (host) return `${req.protocol}://${host}`.replace(/\/+$/, '');
-    return (process.env.SITE_URL || 'https://ais-speed-shop.onrender.com').replace(/\/+$/, '');
+    return (process.env.SITE_URL || 'https://aisspeedshops.my.id').replace(/\/+$/, '');
   }
 
   app.get('/robots.txt', (req, res) => {
@@ -47,20 +55,26 @@ export function createApp({
     );
   });
 
-  app.get('/sitemap.xml', (req, res) => {
-    const base = getBaseUrl(req);
-    const products = db.prepare("SELECT id, slug, created_at FROM products WHERE status IN ('APPROVED', 'RESERVED') ORDER BY id DESC").all();
-    const today = new Date().toISOString().slice(0, 10);
-    const urls = [
-      `<url><loc>${base}/</loc><lastmod>${today}</lastmod><changefreq>daily</changefreq><priority>1.0</priority></url>`,
-      ...products.map((p) => {
-        const lastmod = String(p.created_at || today).slice(0, 10);
-        return `<url><loc>${base}/?produk=${p.id}</loc><lastmod>${lastmod}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`;
-      }),
-    ];
-    res.type('application/xml').send(
-      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>`
-    );
+  app.get('/sitemap.xml', async (req, res, next) => {
+    try {
+      const base = getBaseUrl(req);
+      const products = await db.all(
+        "SELECT id, slug, created_at FROM products WHERE status IN ('APPROVED', 'RESERVED') ORDER BY id DESC"
+      );
+      const today = new Date().toISOString().slice(0, 10);
+      const urls = [
+        `<url><loc>${base}/</loc><lastmod>${today}</lastmod><changefreq>daily</changefreq><priority>1.0</priority></url>`,
+        ...products.map((p) => {
+          const lastmod = String(p.created_at || today).slice(0, 10);
+          return `<url><loc>${base}/?produk=${p.id}</loc><lastmod>${lastmod}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`;
+        }),
+      ];
+      res.type('application/xml').send(
+        `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>`
+      );
+    } catch (err) {
+      next(err);
+    }
   });
 
   app.use('/api', createPublicRouter(db, upload));

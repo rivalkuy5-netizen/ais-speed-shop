@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import { getSettingsMap, normalizeProduct } from '../db.js';
+import { persistUploadedFile, persistUploadedFiles } from '../storage.js';
 import { sendAdminTelegram } from '../notify.js';
 import { calculateEscrowBreakdown } from '../fees.js';
 import {
@@ -9,6 +10,8 @@ import {
   createUserSession,
   destroyUserSession,
 } from '../auth.js';
+
+const asyncRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 function slugify(text) {
   const base = String(text || 'part')
@@ -62,20 +65,19 @@ export function createPublicRouter(db, upload) {
   const router = express.Router();
 
   // === Optional Member Account Endpoints ===
-  router.post('/auth/register', (req, res) => {
+  router.post('/auth/register', asyncRoute(async (req, res) => {
     const { name, email, phone_wa, password, city, address, bank_name, bank_account } = req.body || {};
     const cleanEmail = String(email || '').trim().toLowerCase();
     if (!name || !cleanEmail || !cleanEmail.includes('@') || !phone_wa || !password || String(password).length < 6) {
       return res.status(400).json({ error: 'Nama, email valid, nomor WA, dan password (min 6 karakter) wajib diisi.' });
     }
-    const exists = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail);
+    const exists = await db.get('SELECT id FROM users WHERE email = ?', cleanEmail);
     if (exists) {
       return res.status(409).json({ error: 'Email ini sudah terdaftar. Silakan langsung masuk.' });
     }
-    const info = db.prepare(`
-      INSERT INTO users (name, email, phone_wa, city, address, bank_name, bank_account, password_hash)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
+    const info = await db.run(
+      `INSERT INTO users (name, email, phone_wa, city, address, bank_name, bank_account, password_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       String(name).trim(),
       cleanEmail,
       String(phone_wa).trim(),
@@ -85,7 +87,7 @@ export function createPublicRouter(db, upload) {
       String(bank_account || '').trim(),
       hashPassword(password)
     );
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid);
+    const user = await db.get('SELECT * FROM users WHERE id = ?', info.lastInsertRowid);
     const token = createUserSession(user);
     res.cookie('ais_user_session', token, {
       httpOnly: true,
@@ -93,12 +95,12 @@ export function createPublicRouter(db, upload) {
       maxAge: 1000 * 60 * 60 * 24 * 14,
     });
     return res.status(201).json({ message: 'Akun berhasil dibuat!', user: sanitizeUser(user) });
-  });
+  }));
 
-  router.post('/auth/login', (req, res) => {
+  router.post('/auth/login', asyncRoute(async (req, res) => {
     const { email, password } = req.body || {};
     const cleanEmail = String(email || '').trim().toLowerCase();
-    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
+    const user = await db.get('SELECT * FROM users WHERE email = ?', cleanEmail);
     if (!user || !verifyPassword(password || '', user.password_hash)) {
       return res.status(401).json({ error: 'Email atau password salah.' });
     }
@@ -112,7 +114,7 @@ export function createPublicRouter(db, upload) {
       maxAge: 1000 * 60 * 60 * 24 * 14,
     });
     return res.json({ user: sanitizeUser(user) });
-  });
+  }));
 
   router.post('/auth/logout', (req, res) => {
     destroyUserSession(req.cookies?.ais_user_session);
@@ -120,41 +122,42 @@ export function createPublicRouter(db, upload) {
     return res.json({ ok: true });
   });
 
-  router.get('/auth/me', (req, res) => {
+  router.get('/auth/me', asyncRoute(async (req, res) => {
     if (!req.user) return res.json({ user: null, orders: [], listings: [] });
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    const user = await db.get('SELECT * FROM users WHERE id = ?', req.user.id);
     if (!user || user.is_blocked) return res.json({ user: null, orders: [], listings: [] });
 
-    const orders = db.prepare(`
-      SELECT o.order_code, o.item_price, o.escrow_fee, o.total_amount, o.courier,
-             o.tracking_number, o.status, o.created_at, p.title AS product_title
-      FROM orders o
-      JOIN products p ON p.id = o.product_id
-      WHERE o.user_id = ?
-      ORDER BY o.id DESC
-    `).all(user.id);
+    const orders = await db.all(
+      `SELECT o.order_code, o.item_price, o.escrow_fee, o.total_amount, o.courier,
+              o.tracking_number, o.status, o.created_at, p.title AS product_title
+       FROM orders o
+       JOIN products p ON p.id = o.product_id
+       WHERE o.user_id = ?
+       ORDER BY o.id DESC`,
+      user.id
+    );
 
-    const listings = db.prepare(`
-      SELECT id, title, price, category, condition, status, reject_reason, created_at
-      FROM products
-      WHERE user_id = ?
-      ORDER BY id DESC
-    `).all(user.id);
+    const listings = await db.all(
+      `SELECT id, title, price, category, condition, status, reject_reason, created_at
+       FROM products
+       WHERE user_id = ?
+       ORDER BY id DESC`,
+      user.id
+    );
 
     return res.json({ user: sanitizeUser(user), orders, listings });
-  });
+  }));
 
-  router.put('/auth/profile', (req, res) => {
+  router.put('/auth/profile', asyncRoute(async (req, res) => {
     if (!req.user) return res.status(401).json({ error: 'Silakan masuk terlebih dahulu.' });
     const { name, phone_wa, city, address, bank_name, bank_account } = req.body || {};
-    const cur = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    const cur = await db.get('SELECT * FROM users WHERE id = ?', req.user.id);
     if (!cur) return res.status(404).json({ error: 'Akun tidak ditemukan.' });
 
-    db.prepare(`
-      UPDATE users
-      SET name = ?, phone_wa = ?, city = ?, address = ?, bank_name = ?, bank_account = ?
-      WHERE id = ?
-    `).run(
+    await db.run(
+      `UPDATE users
+       SET name = ?, phone_wa = ?, city = ?, address = ?, bank_name = ?, bank_account = ?
+       WHERE id = ?`,
       name !== undefined ? String(name).trim() : cur.name,
       phone_wa !== undefined ? String(phone_wa).trim() : cur.phone_wa,
       city !== undefined ? String(city).trim() : cur.city,
@@ -163,17 +166,17 @@ export function createPublicRouter(db, upload) {
       bank_account !== undefined ? String(bank_account).trim() : cur.bank_account,
       cur.id
     );
-    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(cur.id);
+    const updated = await db.get('SELECT * FROM users WHERE id = ?', cur.id);
     return res.json({ user: sanitizeUser(updated) });
-  });
+  }));
 
-  router.get('/settings/public', (_req, res) => {
-    const s = getSettingsMap(db);
-    const totalTransactions = db.prepare("SELECT COUNT(*) c FROM orders WHERE status != 'CANCELLED'").get().c;
-    const totalCompleted = db.prepare("SELECT COUNT(*) c FROM orders WHERE status = 'COMPLETED'").get().c;
-    const totalOngoing = db.prepare("SELECT COUNT(*) c FROM orders WHERE status NOT IN ('COMPLETED', 'CANCELLED')").get().c;
-    const totalProducts = db.prepare("SELECT COUNT(*) c FROM products WHERE status IN ('APPROVED', 'RESERVED')").get().c;
-    const totalTestimonials = db.prepare('SELECT COUNT(*) c FROM testimonials').get().c;
+  router.get('/settings/public', asyncRoute(async (_req, res) => {
+    const s = await getSettingsMap(db);
+    const totalTransactions = Number((await db.get("SELECT COUNT(*) AS c FROM orders WHERE status != 'CANCELLED'"))?.c || 0);
+    const totalCompleted = Number((await db.get("SELECT COUNT(*) AS c FROM orders WHERE status = 'COMPLETED'"))?.c || 0);
+    const totalOngoing = Number((await db.get("SELECT COUNT(*) AS c FROM orders WHERE status NOT IN ('COMPLETED', 'CANCELLED')"))?.c || 0);
+    const totalProducts = Number((await db.get("SELECT COUNT(*) AS c FROM products WHERE status IN ('APPROVED', 'RESERVED')"))?.c || 0);
+    const totalTestimonials = Number((await db.get('SELECT COUNT(*) AS c FROM testimonials'))?.c || 0);
 
     res.json({
       settings: {
@@ -207,22 +210,22 @@ export function createPublicRouter(db, upload) {
         verified_reviews: totalTestimonials,
       },
     });
-  });
+  }));
 
-  router.get('/orders/public-history', (_req, res) => {
-    const rows = db.prepare(`
-      SELECT o.order_code, o.buyer_name, o.item_price, o.total_amount, o.courier,
-             o.status, o.created_at, o.updated_at,
-             p.title AS product_title, p.source_type AS product_source
-      FROM orders o
-      JOIN products p ON p.id = o.product_id
-      ORDER BY o.id DESC
-      LIMIT 30
-    `).all();
+  router.get('/orders/public-history', asyncRoute(async (_req, res) => {
+    const rows = await db.all(
+      `SELECT o.order_code, o.buyer_name, o.item_price, o.total_amount, o.courier,
+              o.status, o.created_at, o.updated_at,
+              p.title AS product_title, p.source_type AS product_source
+       FROM orders o
+       JOIN products p ON p.id = o.product_id
+       ORDER BY o.id DESC
+       LIMIT 30`
+    );
 
-    const totalTransactions = db.prepare("SELECT COUNT(*) c FROM orders WHERE status != 'CANCELLED'").get().c;
-    const completedTransactions = db.prepare("SELECT COUNT(*) c FROM orders WHERE status = 'COMPLETED'").get().c;
-    const ongoingTransactions = db.prepare("SELECT COUNT(*) c FROM orders WHERE status NOT IN ('COMPLETED', 'CANCELLED')").get().c;
+    const totalTransactions = Number((await db.get("SELECT COUNT(*) AS c FROM orders WHERE status != 'CANCELLED'"))?.c || 0);
+    const completedTransactions = Number((await db.get("SELECT COUNT(*) AS c FROM orders WHERE status = 'COMPLETED'"))?.c || 0);
+    const ongoingTransactions = Number((await db.get("SELECT COUNT(*) AS c FROM orders WHERE status NOT IN ('COMPLETED', 'CANCELLED')"))?.c || 0);
 
     res.json({
       summary: {
@@ -235,15 +238,15 @@ export function createPublicRouter(db, upload) {
         buyer_name_masked: maskName(r.buyer_name),
         product_title: r.product_title,
         product_source: r.product_source,
-        total_amount: r.total_amount,
+        total_amount: Number(r.total_amount),
         courier: r.courier,
         status: r.status,
         created_at: r.created_at,
       })),
     });
-  });
+  }));
 
-  router.get('/products', (req, res) => {
+  router.get('/products', asyncRoute(async (req, res) => {
     const { q, category, bike_type, condition, source_type, sort } = req.query;
     const where = ["status IN ('APPROVED', 'RESERVED')"];
     const params = [];
@@ -275,15 +278,16 @@ export function createPublicRouter(db, upload) {
     else if (sort === 'price_desc') orderBy = 'price DESC, id DESC';
     else if (sort === 'oldest') orderBy = 'id ASC';
 
-    const rows = db.prepare(`
-      SELECT id, title, slug, category, bike_type, condition, price, stock, source_type,
-             description, location, image_url, gallery_images, seller_name, seller_bank_name, status, created_at
-      FROM products
-      WHERE ${where.join(' AND ')}
-      ORDER BY ${orderBy}
-    `).all(...params);
+    const rows = await db.all(
+      `SELECT id, title, slug, category, bike_type, condition, price, stock, source_type,
+              description, location, image_url, gallery_images, seller_name, seller_bank_name, status, created_at
+       FROM products
+       WHERE ${where.join(' AND ')}
+       ORDER BY ${orderBy}`,
+      ...params
+    );
 
-    const settings = getSettingsMap(db);
+    const settings = await getSettingsMap(db);
     const products = rows.map((raw) => {
       const p = normalizeProduct(raw);
       return {
@@ -298,20 +302,21 @@ export function createPublicRouter(db, upload) {
     });
 
     res.json({ products });
-  });
+  }));
 
-  router.get('/products/:id', (req, res) => {
+  router.get('/products/:id', asyncRoute(async (req, res) => {
     const id = Number(req.params.id);
-    const raw = db.prepare(`
-      SELECT id, title, slug, category, bike_type, condition, price, stock, source_type,
-             description, location, image_url, gallery_images, seller_name, seller_bank_name, status, created_at
-      FROM products
-      WHERE id = ? AND status IN ('APPROVED', 'RESERVED', 'SOLD')
-    `).get(id);
+    const raw = await db.get(
+      `SELECT id, title, slug, category, bike_type, condition, price, stock, source_type,
+              description, location, image_url, gallery_images, seller_name, seller_bank_name, status, created_at
+       FROM products
+       WHERE id = ? AND status IN ('APPROVED', 'RESERVED', 'SOLD')`,
+      id
+    );
 
     if (!raw) return res.status(404).json({ error: 'Produk tidak ditemukan.' });
     const p = normalizeProduct(raw);
-    const settings = getSettingsMap(db);
+    const settings = await getSettingsMap(db);
     return res.json({
       product: {
         ...p,
@@ -323,14 +328,14 @@ export function createPublicRouter(db, upload) {
         }),
       },
     });
-  });
+  }));
 
   const submitImagesUpload = upload.fields([
     { name: 'image', maxCount: 1 },
     { name: 'images', maxCount: 6 },
   ]);
 
-  router.post('/products/submit', submitImagesUpload, (req, res) => {
+  router.post('/products/submit', submitImagesUpload, asyncRoute(async (req, res) => {
     const {
       title, category, bike_type, condition, price,
       location, description, seller_name, seller_wa,
@@ -346,19 +351,18 @@ export function createPublicRouter(db, upload) {
       ...(req.files?.image || []),
       ...(req.files?.images || []),
     ].slice(0, 6);
-    const uploadedUrls = uploadedFiles.map((f) => `/uploads/${f.filename}`);
+    const uploadedUrls = await persistUploadedFiles(uploadedFiles);
     const imageUrl = uploadedUrls[0] || '/assets/prod_shock.jpg';
     const galleryJson = JSON.stringify(uploadedUrls.length ? uploadedUrls : [imageUrl]);
 
     const slug = slugify(title);
     const userId = req.user ? req.user.id : null;
-    const info = db.prepare(`
-      INSERT INTO products (
+    const info = await db.run(
+      `INSERT INTO products (
         title, slug, category, bike_type, condition, price, stock, source_type,
         description, location, image_url, gallery_images, seller_name, seller_wa,
         seller_bank_name, seller_bank_account, status, user_id
-      ) VALUES (?, ?, ?, ?, ?, ?, 1, 'MEMBER', ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)
-    `).run(
+      ) VALUES (?, ?, ?, ?, ?, ?, 1, 'MEMBER', ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)`,
       String(title).trim(),
       slug,
       String(category).trim(),
@@ -376,58 +380,58 @@ export function createPublicRouter(db, upload) {
       userId
     );
 
-    const created = normalizeProduct(db.prepare('SELECT id, title, status, image_url, gallery_images FROM products WHERE id = ?').get(info.lastInsertRowid));
+    const created = normalizeProduct(
+      await db.get('SELECT id, title, status, image_url, gallery_images, price, stock FROM products WHERE id = ?', info.lastInsertRowid)
+    );
     sendAdminTelegram(
-      getSettingsMap(db),
+      await getSettingsMap(db),
       `📦 TITIP JUAL BARU (Menunggu ACC)\nProduk: ${created.title}\nHarga: Rp${numPrice.toLocaleString('id-ID')}\nPenjual: ${seller_name} (${seller_wa})\nFoto: ${created.images.length} gambar\nCek di Panel Admin.`
     );
     return res.status(201).json({
       message: 'Barang berhasil diajukan! Menunggu verifikasi Admin AIS Speed sebelum tayang di katalog.',
       product: created,
     });
-  });
+  }));
 
-  router.post('/orders', (req, res) => {
+  router.post('/orders', asyncRoute(async (req, res) => {
     const { product_id, buyer_name, buyer_wa, buyer_address, notes, shipping_method, courier } = req.body || {};
     const pid = Number(product_id);
     if (!pid || !buyer_name || !buyer_wa || !buyer_address) {
       return res.status(400).json({ error: 'Nama pembeli, nomor WA, dan alamat pengiriman wajib diisi.' });
     }
 
-    const settings = getSettingsMap(db);
+    const settings = await getSettingsMap(db);
     const method = shipping_method === 'PICK_UP' ? 'PICK_UP' : 'DROP_OFF';
     const courierClean = String(courier || 'J&T Cargo').trim();
     const userId = req.user ? req.user.id : null;
 
-    try {
-      db.exec('BEGIN IMMEDIATE');
-      const prod = db.prepare('SELECT * FROM products WHERE id = ?').get(pid);
-      if (!prod || prod.status !== 'APPROVED' || prod.stock < 1) {
-        db.exec('ROLLBACK');
-        return res.status(409).json({
-          error: 'Maaf, barang ini sudah dibooking/terjual ke pembeli lain. Silakan pilih barang lain di katalog.',
-        });
+    const result = await db.transaction(async (tx) => {
+      const selectProdSql = tx.isPostgres
+        ? 'SELECT * FROM products WHERE id = ? FOR UPDATE'
+        : 'SELECT * FROM products WHERE id = ?';
+      const prod = await tx.get(selectProdSql, pid);
+      if (!prod || prod.status !== 'APPROVED' || Number(prod.stock) < 1) {
+        return { conflict: true };
       }
 
-      const newStock = prod.stock - 1;
+      const newStock = Number(prod.stock) - 1;
       const newProdStatus = newStock === 0 ? 'RESERVED' : 'APPROVED';
-      db.prepare('UPDATE products SET stock = ?, status = ? WHERE id = ?').run(newStock, newProdStatus, pid);
+      await tx.run('UPDATE products SET stock = ?, status = ? WHERE id = ?', newStock, newProdStatus, pid);
 
       const calc = calculateEscrowBreakdown({
-        itemPrice: prod.price,
+        itemPrice: Number(prod.price),
         sourceType: prod.source_type,
         sellerBankName: prod.seller_bank_name,
         settings,
       });
 
       const orderCode = generateOrderCode();
-      db.prepare(`
-        INSERT INTO orders (
+      await tx.run(
+        `INSERT INTO orders (
           order_code, product_id, buyer_name, buyer_wa, buyer_address, notes,
           item_price, escrow_fee, seller_fee, interbank_fee, seller_payout, total_amount,
           shipping_method, courier, status, user_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'WAITING_PAYMENT', ?)
-      `).run(
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'WAITING_PAYMENT', ?)`,
         orderCode,
         pid,
         String(buyer_name).trim(),
@@ -445,34 +449,38 @@ export function createPublicRouter(db, upload) {
         userId
       );
 
-      db.exec('COMMIT');
-      const order = db.prepare('SELECT * FROM orders WHERE order_code = ?').get(orderCode);
-      sendAdminTelegram(
-        settings,
-        `🛒 ORDER REKBER BARU!\nKode: ${orderCode}\nBarang: ${prod.title}\nPembeli: ${buyer_name} (${buyer_wa})\nTotal Transfer: Rp${calc.totalAmount.toLocaleString('id-ID')}\nKurir: ${courierClean} (${method})`
-      );
-      return res.status(201).json({
-        order,
-        payment: {
-          bank_name: settings.bank_name,
-          bank_account: settings.bank_account,
-          bank_holder: settings.bank_holder,
-          qris_image_url: settings.qris_image_url,
-          admin_wa: settings.admin_wa,
-        },
-      });
-    } catch (err) {
-      try { db.exec('ROLLBACK'); } catch (_) {}
-      return res.status(500).json({ error: 'Gagal memproses pesanan.', detail: err.message });
-    }
-  });
+      const order = await tx.get('SELECT * FROM orders WHERE order_code = ?', orderCode);
+      return { conflict: false, order, prod, calc };
+    });
 
-  router.post('/orders/:code/proof', upload.single('proof'), (req, res) => {
+    if (result.conflict) {
+      return res.status(409).json({
+        error: 'Maaf, barang ini sudah dibooking/terjual ke pembeli lain. Silakan pilih barang lain di katalog.',
+      });
+    }
+
+    sendAdminTelegram(
+      settings,
+      `🛒 ORDER REKBER BARU!\nKode: ${result.order.order_code}\nBarang: ${result.prod.title}\nPembeli: ${buyer_name} (${buyer_wa})\nTotal Transfer: Rp${result.calc.totalAmount.toLocaleString('id-ID')}\nKurir: ${courierClean} (${method})`
+    );
+    return res.status(201).json({
+      order: result.order,
+      payment: {
+        bank_name: settings.bank_name,
+        bank_account: settings.bank_account,
+        bank_holder: settings.bank_holder,
+        qris_image_url: settings.qris_image_url,
+        admin_wa: settings.admin_wa,
+      },
+    });
+  }));
+
+  router.post('/orders/:code/proof', upload.single('proof'), asyncRoute(async (req, res) => {
     const code = String(req.params.code || '').trim().toUpperCase();
     if (!req.file) {
       return res.status(400).json({ error: 'File bukti transfer (JPG/PNG/WEBP) wajib diunggah.' });
     }
-    const existing = db.prepare('SELECT * FROM orders WHERE order_code = ?').get(code);
+    const existing = await db.get('SELECT * FROM orders WHERE order_code = ?', code);
     if (!existing) {
       return res.status(404).json({ error: 'Kode pesanan tidak ditemukan.' });
     }
@@ -480,30 +488,34 @@ export function createPublicRouter(db, upload) {
       return res.status(400).json({ error: 'Bukti transfer tidak bisa diubah pada status pesanan ini.' });
     }
 
-    const proofUrl = `/uploads/${req.file.filename}`;
-    db.prepare(`
-      UPDATE orders
-      SET payment_proof_url = ?, status = 'PROOF_UPLOADED', updated_at = datetime('now')
-      WHERE order_code = ?
-    `).run(proofUrl, code);
+    const proofUrl = await persistUploadedFile(req.file);
+    await db.run(
+      `UPDATE orders
+       SET payment_proof_url = ?, status = 'PROOF_UPLOADED', updated_at = ?
+       WHERE order_code = ?`,
+      proofUrl,
+      new Date().toISOString(),
+      code
+    );
 
-    const updated = db.prepare('SELECT order_code, status, payment_proof_url, updated_at FROM orders WHERE order_code = ?').get(code);
+    const updated = await db.get('SELECT order_code, status, payment_proof_url, updated_at FROM orders WHERE order_code = ?', code);
     sendAdminTelegram(
-      getSettingsMap(db),
-      `💸 BUKTI TRANSFER MASUK!\nKode Order: ${code}\nPembeli: ${existing.buyer_name}\nNominal: Rp${existing.total_amount.toLocaleString('id-ID')}\nSilakan cek mutasi & verifikasi di Panel Admin.`
+      await getSettingsMap(db),
+      `💸 BUKTI TRANSFER MASUK!\nKode Order: ${code}\nPembeli: ${existing.buyer_name}\nNominal: Rp${Number(existing.total_amount).toLocaleString('id-ID')}\nSilakan cek mutasi & verifikasi di Panel Admin.`
     );
     return res.json({ message: 'Bukti transfer diterima! Admin AIS Speed sedang memverifikasi dana.', order: updated });
-  });
+  }));
 
-  router.get('/orders/:code', (req, res) => {
+  router.get('/orders/:code', asyncRoute(async (req, res) => {
     const code = String(req.params.code || '').trim().toUpperCase();
-    const row = db.prepare(`
-      SELECT o.*, p.title AS product_title, p.image_url AS product_image,
-             p.source_type AS product_source, p.category AS product_category
-      FROM orders o
-      JOIN products p ON p.id = o.product_id
-      WHERE o.order_code = ?
-    `).get(code);
+    const row = await db.get(
+      `SELECT o.*, p.title AS product_title, p.image_url AS product_image,
+              p.source_type AS product_source, p.category AS product_category
+       FROM orders o
+       JOIN products p ON p.id = o.product_id
+       WHERE o.order_code = ?`,
+      code
+    );
 
     if (!row) {
       return res.status(404).json({ error: 'Kode transaksi tidak ditemukan. Pastikan format kode benar (contoh: AIS-2026-DEMO01).' });
@@ -518,9 +530,9 @@ export function createPublicRouter(db, upload) {
         product_category: row.product_category,
         buyer_name_masked: maskName(row.buyer_name),
         buyer_wa_masked: maskPhone(row.buyer_wa),
-        item_price: row.item_price,
-        escrow_fee: row.escrow_fee,
-        total_amount: row.total_amount,
+        item_price: Number(row.item_price),
+        escrow_fee: Number(row.escrow_fee),
+        total_amount: Number(row.total_amount),
         shipping_method: row.shipping_method,
         courier: row.courier,
         tracking_number: row.tracking_number,
@@ -531,12 +543,12 @@ export function createPublicRouter(db, upload) {
         updated_at: row.updated_at,
       },
     });
-  });
+  }));
 
-  router.post('/orders/:code/confirm', (req, res) => {
+  router.post('/orders/:code/confirm', asyncRoute(async (req, res) => {
     const code = String(req.params.code || '').trim().toUpperCase();
     const waLast4 = String(req.body?.wa_last4 || '').replace(/\D/g, '');
-    const order = db.prepare('SELECT * FROM orders WHERE order_code = ?').get(code);
+    const order = await db.get('SELECT * FROM orders WHERE order_code = ?', code);
     if (!order) return res.status(404).json({ error: 'Kode pesanan tidak ditemukan.' });
 
     if (order.status !== 'SHIPPED') {
@@ -548,27 +560,29 @@ export function createPublicRouter(db, upload) {
       return res.status(403).json({ error: '4 digit terakhir nomor WhatsApp pembeli tidak cocok.' });
     }
 
-    db.prepare(`
-      UPDATE orders
-      SET status = 'BUYER_CONFIRMED', updated_at = datetime('now')
-      WHERE order_code = ?
-    `).run(code);
+    await db.run(
+      `UPDATE orders
+       SET status = 'BUYER_CONFIRMED', updated_at = ?
+       WHERE order_code = ?`,
+      new Date().toISOString(),
+      code
+    );
 
-    const updated = db.prepare('SELECT order_code, status, updated_at FROM orders WHERE order_code = ?').get(code);
+    const updated = await db.get('SELECT order_code, status, updated_at FROM orders WHERE order_code = ?', code);
     sendAdminTelegram(
-      getSettingsMap(db),
-      `✅ BARANG DITERIMA PEMBELI!\nKode Order: ${code}\nPembeli: ${order.buyer_name}\nDana siap dicairkan ke penjual: Rp${order.seller_payout.toLocaleString('id-ID')}`
+      await getSettingsMap(db),
+      `✅ BARANG DITERIMA PEMBELI!\nKode Order: ${code}\nPembeli: ${order.buyer_name}\nDana siap dicairkan ke penjual: Rp${Number(order.seller_payout).toLocaleString('id-ID')}`
     );
     return res.json({
       message: 'Konfirmasi diterima! Admin AIS Speed (CV Hasil USA) akan segera memproses pencairan dana ke penjual.',
       order: updated,
     });
-  });
+  }));
 
-  router.get('/testimonials', (_req, res) => {
-    const testimonials = db.prepare('SELECT * FROM testimonials ORDER BY id DESC').all();
+  router.get('/testimonials', asyncRoute(async (_req, res) => {
+    const testimonials = await db.all('SELECT * FROM testimonials ORDER BY id DESC');
     res.json({ testimonials });
-  });
+  }));
 
   return router;
 }

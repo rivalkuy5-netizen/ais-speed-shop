@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import pg from 'pg';
 import { hashPassword } from './auth.js';
+
+const { Pool } = pg;
 
 export const DEFAULT_SETTINGS = {
   brand_name: 'AIS Speed',
@@ -29,124 +32,323 @@ export const DEFAULT_SETTINGS = {
   telegram_chat_id: '',
 };
 
-export function initDb(dbPath) {
+function toPgSql(sql) {
+  let idx = 0;
+  return sql.replace(/\?/g, () => `$${++idx}`);
+}
+
+function createSqliteAdapter(dbPath) {
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   }
-  const db = new DatabaseSync(dbPath);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  const sqlite = new DatabaseSync(dbPath);
+  sqlite.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS products (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      title TEXT NOT NULL,
-      slug TEXT NOT NULL UNIQUE,
-      category TEXT NOT NULL,
-      bike_type TEXT NOT NULL,
-      condition TEXT NOT NULL,
-      price INTEGER NOT NULL,
-      stock INTEGER NOT NULL DEFAULT 1,
-      source_type TEXT NOT NULL DEFAULT 'MEMBER',
-      description TEXT NOT NULL,
-      location TEXT NOT NULL,
-      image_url TEXT NOT NULL,
-      seller_name TEXT NOT NULL,
-      seller_wa TEXT NOT NULL,
-      seller_bank_name TEXT NOT NULL DEFAULT '',
-      seller_bank_account TEXT NOT NULL DEFAULT '',
-      reject_reason TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'PENDING',
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
+  const wrap = {
+    isPostgres: false,
+    async get(sql, ...params) {
+      return sqlite.prepare(sql).get(...params);
+    },
+    async all(sql, ...params) {
+      return sqlite.prepare(sql).all(...params);
+    },
+    async run(sql, ...params) {
+      const info = sqlite.prepare(sql).run(...params);
+      return { lastInsertRowid: Number(info.lastInsertRowid || 0), changes: Number(info.changes || 0) };
+    },
+    async exec(sql) {
+      sqlite.exec(sql);
+    },
+    async transaction(fn) {
+      sqlite.exec('BEGIN IMMEDIATE');
+      try {
+        const result = await fn(wrap);
+        sqlite.exec('COMMIT');
+        return result;
+      } catch (err) {
+        try { sqlite.exec('ROLLBACK'); } catch (_) {}
+        throw err;
+      }
+    },
+    async close() {
+      sqlite.close();
+    },
+  };
+  return wrap;
+}
 
-    CREATE TABLE IF NOT EXISTS orders (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      order_code TEXT NOT NULL UNIQUE,
-      product_id INTEGER NOT NULL,
-      buyer_name TEXT NOT NULL,
-      buyer_wa TEXT NOT NULL,
-      buyer_address TEXT NOT NULL,
-      notes TEXT NOT NULL DEFAULT '',
-      item_price INTEGER NOT NULL,
-      escrow_fee INTEGER NOT NULL,
-      seller_fee INTEGER NOT NULL DEFAULT 0,
-      interbank_fee INTEGER NOT NULL DEFAULT 0,
-      seller_payout INTEGER NOT NULL DEFAULT 0,
-      total_amount INTEGER NOT NULL,
-      payment_proof_url TEXT NOT NULL DEFAULT '',
-      shipping_method TEXT NOT NULL DEFAULT 'DROP_OFF',
-      courier TEXT NOT NULL DEFAULT '',
-      tracking_number TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'WAITING_PAYMENT',
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (product_id) REFERENCES products(id)
-    );
+function createPostgresAdapter(databaseUrl) {
+  const pool = new Pool({
+    connectionString: databaseUrl,
+    ssl: { rejectUnauthorized: false },
+    max: 10,
+    idleTimeoutMillis: 30000,
+  });
 
-    CREATE TABLE IF NOT EXISTS testimonials (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      buyer_name TEXT NOT NULL,
-      city TEXT NOT NULL,
-      item_name TEXT NOT NULL,
-      rating INTEGER NOT NULL DEFAULT 5,
-      comment TEXT NOT NULL,
-      verified_code TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
-    CREATE TABLE IF NOT EXISTS settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS admins (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      username TEXT NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      email TEXT NOT NULL UNIQUE,
-      phone_wa TEXT NOT NULL,
-      city TEXT NOT NULL DEFAULT '',
-      address TEXT NOT NULL DEFAULT '',
-      bank_name TEXT NOT NULL DEFAULT '',
-      bank_account TEXT NOT NULL DEFAULT '',
-      password_hash TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-  `);
-
-  // Safe migration for existing databases
-  const prodCols = db.prepare('PRAGMA table_info(products)').all().map((c) => c.name);
-  if (!prodCols.includes('user_id')) {
-    db.exec('ALTER TABLE products ADD COLUMN user_id INTEGER');
-  }
-  if (!prodCols.includes('gallery_images')) {
-    db.exec("ALTER TABLE products ADD COLUMN gallery_images TEXT NOT NULL DEFAULT '[]'");
-  }
-  const orderCols = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
-  if (!orderCols.includes('user_id')) {
-    db.exec('ALTER TABLE orders ADD COLUMN user_id INTEGER');
-  }
-  if (!orderCols.includes('payout_proof_url')) {
-    db.exec("ALTER TABLE orders ADD COLUMN payout_proof_url TEXT NOT NULL DEFAULT ''");
-  }
-  const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
-  if (!userCols.includes('is_blocked')) {
-    db.exec('ALTER TABLE users ADD COLUMN is_blocked INTEGER NOT NULL DEFAULT 0');
+  function makeExecutor(queryable) {
+    return {
+      isPostgres: true,
+      async get(sql, ...params) {
+        const res = await queryable.query(toPgSql(sql), params);
+        return res.rows[0];
+      },
+      async all(sql, ...params) {
+        const res = await queryable.query(toPgSql(sql), params);
+        return res.rows;
+      },
+      async run(sql, ...params) {
+        let q = toPgSql(sql).trim();
+        const isInsertWithId =
+          /^INSERT\s+INTO\s+(?!settings\b)/i.test(q) &&
+          !/\bRETURNING\b/i.test(q);
+        if (isInsertWithId) {
+          q = `${q.replace(/;+$/, '')} RETURNING id`;
+        }
+        const res = await queryable.query(q, params);
+        return {
+          lastInsertRowid: Number(res.rows?.[0]?.id || 0),
+          changes: Number(res.rowCount || 0),
+        };
+      },
+      async exec(sql) {
+        await queryable.query(sql);
+      },
+    };
   }
 
-  const upsertSetting = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
+  const base = makeExecutor(pool);
+  return {
+    ...base,
+    async transaction(fn) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const tx = makeExecutor(client);
+        const result = await fn(tx);
+        await client.query('COMMIT');
+        return result;
+      } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    async close() {
+      await pool.end();
+    },
+  };
+}
+
+export async function initDb({ dbPath, databaseUrl = process.env.DATABASE_URL } = {}) {
+  const isPg = Boolean(databaseUrl && String(databaseUrl).trim());
+  const db = isPg ? createPostgresAdapter(String(databaseUrl).trim()) : createSqliteAdapter(dbPath);
+
+  if (isPg) {
+    await db.exec(`
+      CREATE TABLE IF NOT EXISTS products (
+        id SERIAL PRIMARY KEY,
+        title TEXT NOT NULL,
+        slug TEXT NOT NULL UNIQUE,
+        category TEXT NOT NULL,
+        bike_type TEXT NOT NULL,
+        condition TEXT NOT NULL,
+        price INTEGER NOT NULL,
+        stock INTEGER NOT NULL DEFAULT 1,
+        source_type TEXT NOT NULL CHECK (source_type IN ('OFFICIAL', 'MEMBER')),
+        description TEXT NOT NULL,
+        location TEXT NOT NULL,
+        image_url TEXT NOT NULL,
+        gallery_images TEXT NOT NULL DEFAULT '[]',
+        seller_name TEXT NOT NULL,
+        seller_wa TEXT NOT NULL,
+        seller_bank_name TEXT NOT NULL,
+        seller_bank_account TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'RESERVED', 'SOLD', 'REJECTED')),
+        reject_reason TEXT NOT NULL DEFAULT '',
+        user_id INTEGER,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS orders (
+        id SERIAL PRIMARY KEY,
+        order_code TEXT NOT NULL UNIQUE,
+        product_id INTEGER NOT NULL REFERENCES products(id),
+        buyer_name TEXT NOT NULL,
+        buyer_wa TEXT NOT NULL,
+        buyer_address TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        item_price INTEGER NOT NULL,
+        escrow_fee INTEGER NOT NULL,
+        seller_fee INTEGER NOT NULL,
+        interbank_fee INTEGER NOT NULL,
+        seller_payout INTEGER NOT NULL,
+        total_amount INTEGER NOT NULL,
+        payment_proof_url TEXT NOT NULL DEFAULT '',
+        payout_proof_url TEXT NOT NULL DEFAULT '',
+        shipping_method TEXT NOT NULL DEFAULT 'DROP_OFF',
+        courier TEXT NOT NULL DEFAULT '',
+        tracking_number TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'WAITING_PAYMENT',
+        user_id INTEGER,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS testimonials (
+        id SERIAL PRIMARY KEY,
+        buyer_name TEXT NOT NULL,
+        city TEXT NOT NULL,
+        item_name TEXT NOT NULL,
+        rating INTEGER NOT NULL DEFAULT 5,
+        comment TEXT NOT NULL,
+        verified_code TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS admins (
+        id SERIAL PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS users (
+        id SERIAL PRIMARY KEY,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        phone_wa TEXT NOT NULL,
+        city TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        bank_name TEXT NOT NULL DEFAULT '',
+        bank_account TEXT NOT NULL DEFAULT '',
+        password_hash TEXT NOT NULL,
+        is_blocked INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+
+    // Safe column migrations for existing Postgres DBs
+    await db.exec("ALTER TABLE products ADD COLUMN IF NOT EXISTS gallery_images TEXT NOT NULL DEFAULT '[]'");
+    await db.exec('ALTER TABLE products ADD COLUMN IF NOT EXISTS user_id INTEGER');
+    await db.exec("ALTER TABLE orders ADD COLUMN IF NOT EXISTS payout_proof_url TEXT NOT NULL DEFAULT ''");
+    await db.exec('ALTER TABLE orders ADD COLUMN IF NOT EXISTS user_id INTEGER');
+    await db.exec('ALTER TABLE users ADD COLUMN IF NOT EXISTS is_blocked INTEGER NOT NULL DEFAULT 0');
+  } else {
+    await db.exec(`
+      CREATE TABLE IF NOT EXISTS products (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        slug TEXT NOT NULL UNIQUE,
+        category TEXT NOT NULL,
+        bike_type TEXT NOT NULL,
+        condition TEXT NOT NULL,
+        price INTEGER NOT NULL,
+        stock INTEGER NOT NULL DEFAULT 1,
+        source_type TEXT NOT NULL CHECK (source_type IN ('OFFICIAL', 'MEMBER')),
+        description TEXT NOT NULL,
+        location TEXT NOT NULL,
+        image_url TEXT NOT NULL,
+        gallery_images TEXT NOT NULL DEFAULT '[]',
+        seller_name TEXT NOT NULL,
+        seller_wa TEXT NOT NULL,
+        seller_bank_name TEXT NOT NULL,
+        seller_bank_account TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'RESERVED', 'SOLD', 'REJECTED')),
+        reject_reason TEXT NOT NULL DEFAULT '',
+        user_id INTEGER,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_code TEXT NOT NULL UNIQUE,
+        product_id INTEGER NOT NULL,
+        buyer_name TEXT NOT NULL,
+        buyer_wa TEXT NOT NULL,
+        buyer_address TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        item_price INTEGER NOT NULL,
+        escrow_fee INTEGER NOT NULL,
+        seller_fee INTEGER NOT NULL,
+        interbank_fee INTEGER NOT NULL,
+        seller_payout INTEGER NOT NULL,
+        total_amount INTEGER NOT NULL,
+        payment_proof_url TEXT NOT NULL DEFAULT '',
+        payout_proof_url TEXT NOT NULL DEFAULT '',
+        shipping_method TEXT NOT NULL DEFAULT 'DROP_OFF',
+        courier TEXT NOT NULL DEFAULT '',
+        tracking_number TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'WAITING_PAYMENT',
+        user_id INTEGER,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY (product_id) REFERENCES products(id)
+      );
+
+      CREATE TABLE IF NOT EXISTS testimonials (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        buyer_name TEXT NOT NULL,
+        city TEXT NOT NULL,
+        item_name TEXT NOT NULL,
+        rating INTEGER NOT NULL DEFAULT 5,
+        comment TEXT NOT NULL,
+        verified_code TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS admins (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        phone_wa TEXT NOT NULL,
+        city TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        bank_name TEXT NOT NULL DEFAULT '',
+        bank_account TEXT NOT NULL DEFAULT '',
+        password_hash TEXT NOT NULL,
+        is_blocked INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `);
+
+    const prodCols = (await db.all('PRAGMA table_info(products)')).map((c) => c.name);
+    if (!prodCols.includes('user_id')) await db.exec('ALTER TABLE products ADD COLUMN user_id INTEGER');
+    if (!prodCols.includes('gallery_images')) await db.exec("ALTER TABLE products ADD COLUMN gallery_images TEXT NOT NULL DEFAULT '[]'");
+    const orderCols = (await db.all('PRAGMA table_info(orders)')).map((c) => c.name);
+    if (!orderCols.includes('user_id')) await db.exec('ALTER TABLE orders ADD COLUMN user_id INTEGER');
+    if (!orderCols.includes('payout_proof_url')) await db.exec("ALTER TABLE orders ADD COLUMN payout_proof_url TEXT NOT NULL DEFAULT ''");
+    const userCols = (await db.all('PRAGMA table_info(users)')).map((c) => c.name);
+    if (!userCols.includes('is_blocked')) await db.exec('ALTER TABLE users ADD COLUMN is_blocked INTEGER NOT NULL DEFAULT 0');
+  }
+
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
-    upsertSetting.run(k, v);
+    await db.run(
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING',
+      k,
+      v
+    );
   }
 
-  const adminCount = db.prepare('SELECT COUNT(*) AS cnt FROM admins').get().cnt;
-  if (adminCount === 0) {
-    db.prepare('INSERT INTO admins (username, password_hash) VALUES (?, ?)').run(
+  const adminRow = await db.get('SELECT COUNT(*) AS cnt FROM admins');
+  if (Number(adminRow?.cnt || 0) === 0) {
+    await db.run(
+      'INSERT INTO admins (username, password_hash) VALUES (?, ?)',
       'admin',
       hashPassword('aisspeed2026')
     );
@@ -179,29 +381,23 @@ export function normalizeProduct(product) {
   const images = parseProductImages(product);
   return {
     ...product,
+    price: Number(product.price),
+    stock: Number(product.stock),
     image_url: images[0] || product.image_url || '/assets/prod_knalpot.jpg',
     images,
   };
 }
 
-export function getSettingsMap(db) {
-  const rows = db.prepare('SELECT key, value FROM settings').all();
+export async function getSettingsMap(db) {
+  const rows = await db.all('SELECT key, value FROM settings');
   const map = { ...DEFAULT_SETTINGS };
   for (const r of rows) map[r.key] = r.value;
   return map;
 }
 
-export function seedInitialData(db) {
-  const prodCount = db.prepare('SELECT COUNT(*) AS cnt FROM products').get().cnt;
+export async function seedInitialData(db) {
+  const prodCount = Number((await db.get('SELECT COUNT(*) AS cnt FROM products'))?.cnt || 0);
   if (prodCount === 0) {
-    const insertProd = db.prepare(`
-      INSERT INTO products (
-        title, slug, category, bike_type, condition, price, stock, source_type,
-        description, location, image_url, seller_name, seller_wa,
-        seller_bank_name, seller_bank_account, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
     const seedProducts = [
       [
         'Knalpot Full System Titanium Carbon Pro-Race',
@@ -350,16 +546,19 @@ export function seedInitialData(db) {
     ];
 
     for (const p of seedProducts) {
-      insertProd.run(...p);
+      await db.run(
+        `INSERT INTO products (
+          title, slug, category, bike_type, condition, price, stock, source_type,
+          description, location, image_url, seller_name, seller_wa,
+          seller_bank_name, seller_bank_account, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ...p
+      );
     }
   }
 
-  const testCount = db.prepare('SELECT COUNT(*) AS cnt FROM testimonials').get().cnt;
+  const testCount = Number((await db.get('SELECT COUNT(*) AS cnt FROM testimonials'))?.cnt || 0);
   if (testCount === 0) {
-    const insertTest = db.prepare(`
-      INSERT INTO testimonials (buyer_name, city, item_name, rating, comment, verified_code)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
     const rows = [
       [
         'Andi Setiawan',
@@ -394,7 +593,13 @@ export function seedInitialData(db) {
         'AIS-2026-Q2X5L8',
       ],
     ];
-    for (const r of rows) insertTest.run(...r);
+    for (const r of rows) {
+      await db.run(
+        `INSERT INTO testimonials (buyer_name, city, item_name, rating, comment, verified_code)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        ...r
+      );
+    }
   }
   // Orders intentionally start empty (0) so public transaction history is 100% real from day one.
 }

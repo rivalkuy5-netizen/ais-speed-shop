@@ -351,13 +351,19 @@ function renderCatalogTab(box) {
         <tbody>
           ${filtered.length ? filtered.map((p) => `
             <tr>
-              <td>
-                <div style="display:flex;gap:10px;align-items:center;">
-                  <img src="${escHtml(p.image_url)}" style="width:58px;height:44px;object-fit:cover;border-radius:6px;border:1px solid var(--border-subtle);" />
+              <td style="min-width:260px;">
+                <div style="display:flex;gap:10px;align-items:flex-start;">
+                  <img src="${escHtml(p.image_url)}" class="btn-edit-prod" data-id="${p.id}" style="width:62px;height:48px;object-fit:cover;border-radius:6px;border:1px solid var(--border-subtle);cursor:pointer;flex-shrink:0;" title="Klik untuk edit postingan" />
                   <div>
-                    <strong>${escHtml(p.title)}</strong><br/>
+                    <strong class="btn-edit-prod" data-id="${p.id}" style="cursor:pointer;color:#111827;text-decoration:underline;text-decoration-color:#d1d5db;">${escHtml(p.title)}</strong><br/>
                     <span style="font-size:12px;color:var(--text-secondary);">${escHtml(p.category)} · ${escHtml(p.bike_type)} · ${escHtml(p.condition)}</span><br/>
                     <span style="font-size:11.5px;color:var(--text-muted);">${escHtml(p.location)}</span>
+                    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                      <button type="button" class="btn btn-primary btn-sm btn-edit-prod" data-id="${p.id}">Edit Postingan</button>
+                      <button type="button" class="btn btn-secondary btn-sm btn-dup-prod" data-id="${p.id}">Duplikat</button>
+                      <a href="/?produk=${p.id}" target="_blank" class="btn btn-ghost btn-sm">Lihat</a>
+                      <button type="button" class="btn btn-ghost btn-sm btn-del-prod" data-id="${p.id}" style="color:#dc2626;">Hapus</button>
+                    </div>
                   </div>
                 </div>
               </td>
@@ -372,13 +378,7 @@ function renderCatalogTab(box) {
                 </select>
               </td>
               <td style="white-space:nowrap;">
-                <div style="display:flex;flex-wrap:wrap;gap:4px;">
-                  <button class="btn btn-primary btn-sm btn-save-prod" data-id="${p.id}" title="Simpan harga, stok &amp; status">Simpan</button>
-                  <button class="btn btn-secondary btn-sm btn-edit-prod" data-id="${p.id}" title="Edit judul, foto, deskripsi, kategori &amp; penjual">Edit Lengkap</button>
-                  <button class="btn btn-ghost btn-sm btn-dup-prod" data-id="${p.id}" title="Duplikat postingan ini">Duplikat</button>
-                  <a href="/?produk=${p.id}" target="_blank" class="btn btn-ghost btn-sm" title="Buka halaman produk">Lihat</a>
-                  <button class="btn btn-ghost btn-sm btn-del-prod" data-id="${p.id}" style="color:#dc2626;">Hapus</button>
-                </div>
+                <button type="button" class="btn btn-emerald btn-sm btn-save-prod" data-id="${p.id}" title="Simpan cepat harga, stok &amp; status">Simpan Cepat</button>
               </td>
             </tr>
           `).join('') : `<tr><td colspan="6" style="text-align:center;color:var(--text-secondary);padding:24px;">Tidak ada postingan yang cocok dengan filter.</td></tr>`}

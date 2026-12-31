@@ -139,31 +139,91 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
     return res.status(201).json({ product });
   });
 
-  router.patch('/products/:id', requireAdmin, (req, res) => {
+  const VALID_SOURCE_TYPE = new Set(['OFFICIAL', 'MEMBER']);
+
+  function optionalImageUpload(req, res, next) {
+    if (req.is('multipart/form-data')) {
+      return upload.single('image')(req, res, next);
+    }
+    return next();
+  }
+
+  router.patch('/products/:id', requireAdmin, optionalImageUpload, (req, res) => {
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
     if (!existing) return res.status(404).json({ error: 'Produk tidak ditemukan.' });
 
-    const { status, price, stock, title, description, reject_reason } = req.body || {};
+    const body = req.body || {};
+    const {
+      status, price, stock, title, description, reject_reason,
+      category, bike_type, condition, location, source_type,
+      seller_name, seller_wa, seller_bank_name, seller_bank_account,
+    } = body;
+
     const nextStatus = status !== undefined ? String(status) : existing.status;
     if (!VALID_PRODUCT_STATUS.has(nextStatus)) {
       return res.status(400).json({ error: 'Status produk tidak valid.' });
     }
 
+    const nextSource = source_type !== undefined ? String(source_type) : existing.source_type;
+    if (!VALID_SOURCE_TYPE.has(nextSource)) {
+      return res.status(400).json({ error: 'Sumber produk harus OFFICIAL atau MEMBER.' });
+    }
+
     const nextPrice = price !== undefined ? Math.max(10000, Math.round(Number(price))) : existing.price;
     const nextStock = stock !== undefined ? Math.max(0, Math.round(Number(stock))) : existing.stock;
-    const nextTitle = title !== undefined ? String(title).trim() : existing.title;
+    const nextTitle = title !== undefined && String(title).trim() ? String(title).trim() : existing.title;
+    const nextCategory = category !== undefined && String(category).trim() ? String(category).trim() : existing.category;
+    const nextBikeType = bike_type !== undefined && String(bike_type).trim() ? String(bike_type).trim() : existing.bike_type;
+    const nextCondition = condition !== undefined && String(condition).trim() ? String(condition).trim() : existing.condition;
+    const nextLocation = location !== undefined && String(location).trim() ? String(location).trim() : existing.location;
     const nextDesc = description !== undefined ? String(description).trim() : existing.description;
     const nextReject = reject_reason !== undefined ? String(reject_reason).trim() : existing.reject_reason;
+    const nextSellerName = seller_name !== undefined && String(seller_name).trim() ? String(seller_name).trim() : existing.seller_name;
+    const nextSellerWa = seller_wa !== undefined ? String(seller_wa).trim() : existing.seller_wa;
+    const nextSellerBank = seller_bank_name !== undefined ? String(seller_bank_name).trim() : existing.seller_bank_name;
+    const nextSellerAcc = seller_bank_account !== undefined ? String(seller_bank_account).trim() : existing.seller_bank_account;
+    const nextImageUrl = req.file ? `/uploads/${req.file.filename}` : existing.image_url;
 
     db.prepare(`
       UPDATE products
-      SET status = ?, price = ?, stock = ?, title = ?, description = ?, reject_reason = ?
+      SET status = ?, price = ?, stock = ?, title = ?, category = ?, bike_type = ?,
+          condition = ?, location = ?, source_type = ?, description = ?, reject_reason = ?,
+          seller_name = ?, seller_wa = ?, seller_bank_name = ?, seller_bank_account = ?,
+          image_url = ?
       WHERE id = ?
-    `).run(nextStatus, nextPrice, nextStock, nextTitle, nextDesc, nextReject, id);
+    `).run(
+      nextStatus, nextPrice, nextStock, nextTitle, nextCategory, nextBikeType,
+      nextCondition, nextLocation, nextSource, nextDesc, nextReject,
+      nextSellerName, nextSellerWa, nextSellerBank, nextSellerAcc,
+      nextImageUrl, id
+    );
 
     const updated = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
     return res.json({ product: updated });
+  });
+
+  router.post('/products/:id/duplicate', requireAdmin, (req, res) => {
+    const id = Number(req.params.id);
+    const src = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+    if (!src) return res.status(404).json({ error: 'Produk tidak ditemukan.' });
+
+    const copyTitle = `${src.title} (Salinan)`;
+    const info = db.prepare(`
+      INSERT INTO products (
+        title, slug, category, bike_type, condition, price, stock, source_type,
+        description, location, image_url, seller_name, seller_wa,
+        seller_bank_name, seller_bank_account, status, user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', ?)
+    `).run(
+      copyTitle, slugify(copyTitle), src.category, src.bike_type, src.condition,
+      src.price, Math.max(1, src.stock), src.source_type, src.description,
+      src.location, src.image_url, src.seller_name, src.seller_wa,
+      src.seller_bank_name, src.seller_bank_account, src.user_id || null
+    );
+
+    const product = db.prepare('SELECT * FROM products WHERE id = ?').get(info.lastInsertRowid);
+    return res.status(201).json({ product });
   });
 
   router.delete('/products/:id', requireAdmin, (req, res) => {
@@ -174,6 +234,39 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
       return res.json({ message: 'Produk memiliki riwayat order, ditandai SOLD agar riwayat transaksi aman.' });
     }
     db.prepare('DELETE FROM products WHERE id = ?').run(id);
+    return res.json({ ok: true });
+  });
+
+  router.get('/testimonials', requireAdmin, (_req, res) => {
+    const testimonials = db.prepare('SELECT * FROM testimonials ORDER BY id DESC').all();
+    res.json({ testimonials });
+  });
+
+  router.post('/testimonials', requireAdmin, (req, res) => {
+    const { buyer_name, city, item_name, rating, comment, verified_code } = req.body || {};
+    if (!buyer_name || !comment) {
+      return res.status(400).json({ error: 'Nama pembeli dan isi testimoni wajib diisi.' });
+    }
+    const cleanRating = Math.min(5, Math.max(1, Math.round(Number(rating) || 5)));
+    const code = String(verified_code || `AIS-${crypto.randomBytes(2).toString('hex').toUpperCase()}`).trim();
+    const info = db.prepare(`
+      INSERT INTO testimonials (buyer_name, city, item_name, rating, comment, verified_code)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      String(buyer_name).trim(),
+      String(city || 'Indonesia').trim(),
+      String(item_name || 'Sparepart AIS Speed').trim(),
+      cleanRating,
+      String(comment).trim(),
+      code
+    );
+    const testimonial = db.prepare('SELECT * FROM testimonials WHERE id = ?').get(info.lastInsertRowid);
+    return res.status(201).json({ testimonial });
+  });
+
+  router.delete('/testimonials/:id', requireAdmin, (req, res) => {
+    const id = Number(req.params.id);
+    db.prepare('DELETE FROM testimonials WHERE id = ?').run(id);
     return res.json({ ok: true });
   });
 

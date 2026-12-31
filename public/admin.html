@@ -56,12 +56,126 @@
         <button class="tab-pill" data-tab="pending">Moderasi Titip Jual</button>
         <button class="tab-pill" data-tab="catalog">Kelola Katalog &amp; Stok</button>
         <button class="tab-pill" data-tab="add">Tambah Stok Official</button>
+        <button class="tab-pill" data-tab="testimonials">Kelola Testimoni</button>
         <button class="tab-pill" data-tab="settings">Pengaturan Rekening &amp; Biaya</button>
       </div>
 
       <div id="adminTabContent"></div>
     </section>
   </main>
+
+  <!-- Modal Edit Lengkap Postingan / Produk -->
+  <div id="editProductModal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal" style="max-width:740px;">
+      <div class="modal-head">
+        <div>
+          <h3 id="editModalTitle" style="font-family:var(--font-display);font-size:20px;">Edit Postingan Produk</h3>
+          <p style="font-size:12.5px;color:var(--text-secondary);">Ubah judul, foto, harga, deskripsi, kategori, atau info penjual secara lengkap.</p>
+        </div>
+        <button type="button" class="modal-close" id="btnCloseEditModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="editProdAlert" class="form-alert"></div>
+        <form id="editProductForm" class="form-grid">
+          <input type="hidden" name="id" />
+          <div class="form-group full" style="display:flex;gap:14px;align-items:center;background:var(--bg-slate);padding:12px;border-radius:10px;border:1px solid var(--border-subtle);">
+            <img id="editImgPreview" src="" alt="Preview Foto" style="width:96px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--border-strong);" />
+            <div style="flex:1;">
+              <label style="display:block;margin-bottom:4px;">Ganti Foto Produk (Opsional — JPG/PNG/WEBP, maks 5MB)</label>
+              <input name="image" type="file" accept="image/jpeg,image/png,image/webp" />
+            </div>
+          </div>
+          <div class="form-group full">
+            <label>Nama / Judul Produk *</label>
+            <input name="title" required />
+          </div>
+          <div class="form-group">
+            <label>Kategori *</label>
+            <select name="category">
+              <option value="Knalpot & Performa">Knalpot &amp; Performa</option>
+              <option value="Kaki-Kaki & Rem">Kaki-Kaki &amp; Rem</option>
+              <option value="Sparepart Mesin">Sparepart Mesin</option>
+              <option value="Helm & Apparel">Helm &amp; Apparel</option>
+              <option value="Aksesoris">Aksesoris</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Tipe Motor *</label>
+            <select name="bike_type">
+              <option value="Universal">Universal</option>
+              <option value="Matic">Matic</option>
+              <option value="Sport / Naked">Sport / Naked</option>
+              <option value="Bebek / Underbone">Bebek / Underbone</option>
+              <option value="Trail / Supermoto">Trail / Supermoto</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Kondisi *</label>
+            <select name="condition">
+              <option value="Baru">Baru</option>
+              <option value="Bekas Mulus">Bekas Mulus</option>
+              <option value="Copotan Original">Copotan Original</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Sumber Produk *</label>
+            <select name="source_type">
+              <option value="OFFICIAL">OFFICIAL (Stok AIS Speed)</option>
+              <option value="MEMBER">MEMBER (Titip Jual)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Harga (Rp) *</label>
+            <input name="price" type="number" min="10000" required />
+          </div>
+          <div class="form-group">
+            <label>Stok *</label>
+            <input name="stock" type="number" min="0" required />
+          </div>
+          <div class="form-group">
+            <label>Status Tayang *</label>
+            <select name="status">
+              <option value="APPROVED">APPROVED (Tayang)</option>
+              <option value="PENDING">PENDING (Menunggu ACC)</option>
+              <option value="RESERVED">RESERVED (Dibooking)</option>
+              <option value="SOLD">SOLD (Terjual)</option>
+              <option value="REJECTED">REJECTED (Ditolak)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Lokasi Barang *</label>
+            <input name="location" required />
+          </div>
+          <div class="form-group full">
+            <label>Deskripsi Lengkap *</label>
+            <textarea name="description" rows="4" required></textarea>
+          </div>
+          <div class="form-group">
+            <label>Nama Penjual</label>
+            <input name="seller_name" />
+          </div>
+          <div class="form-group">
+            <label>No. WA Penjual</label>
+            <input name="seller_wa" />
+          </div>
+          <div class="form-group">
+            <label>Bank Pencairan Penjual</label>
+            <input name="seller_bank_name" />
+          </div>
+          <div class="form-group">
+            <label>No. Rekening Penjual</label>
+            <input name="seller_bank_account" />
+          </div>
+          <div class="form-group full" style="display:flex;gap:10px;justify-content:flex-end;margin-top:6px;">
+            <button type="button" class="btn btn-secondary" id="btnCancelEditModal">Batal</button>
+            <button type="submit" class="btn btn-primary" id="btnSubmitEditProd">Simpan Perubahan</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div id="adminToast" style="position:fixed;bottom:22px;right:22px;z-index:2000;display:none;padding:12px 18px;border-radius:10px;font-weight:600;font-size:13.5px;box-shadow:0 12px 30px rgba(0,0,0,0.22);"></div>
 
   <script type="module" src="/js/admin.js"></script>
 </body>

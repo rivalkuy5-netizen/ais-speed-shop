@@ -382,3 +382,77 @@ test('Public Transaction History starts empty (0) and reflects real masked trans
     await ctx.close();
   }
 });
+
+test('Admin full product edit (multipart + image), duplicate, and testimonials CRUD', async () => {
+  const ctx = await startTestServer();
+  try {
+    // Admin login
+    const loginRes = await fetch(`${ctx.baseUrl}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'aisspeed2026' }),
+    });
+    assert.equal(loginRes.status, 200);
+    const cookie = loginRes.headers.get('set-cookie').split(';')[0];
+
+    // Full multipart edit of seeded product #1 including image replacement
+    const fd = new FormData();
+    fd.append('title', 'Knalpot Racing Custom Edited');
+    fd.append('category', 'Sparepart Mesin');
+    fd.append('bike_type', 'Matic');
+    fd.append('condition', 'Bekas Mulus');
+    fd.append('source_type', 'MEMBER');
+    fd.append('price', '750000');
+    fd.append('stock', '3');
+    fd.append('status', 'APPROVED');
+    fd.append('location', 'Bandung');
+    fd.append('description', 'Deskripsi baru hasil edit lengkap.');
+    fd.append('seller_name', 'Bos Rival');
+    fd.append('image', new Blob([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: 'image/png' }), 'edited.png');
+
+    const editRes = await fetch(`${ctx.baseUrl}/api/admin/products/1`, {
+      method: 'PATCH',
+      headers: { Cookie: cookie },
+      body: fd,
+    });
+    assert.equal(editRes.status, 200);
+    const edited = (await editRes.json()).product;
+    assert.equal(edited.title, 'Knalpot Racing Custom Edited');
+    assert.equal(edited.category, 'Sparepart Mesin');
+    assert.equal(edited.bike_type, 'Matic');
+    assert.equal(edited.condition, 'Bekas Mulus');
+    assert.equal(edited.source_type, 'MEMBER');
+    assert.equal(edited.price, 750000);
+    assert.equal(edited.location, 'Bandung');
+    assert.equal(edited.seller_name, 'Bos Rival');
+    assert.ok(edited.image_url.startsWith('/uploads/'));
+
+    // Duplicate product #1
+    const dupRes = await fetch(`${ctx.baseUrl}/api/admin/products/1/duplicate`, {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    });
+    assert.equal(dupRes.status, 201);
+    const dup = (await dupRes.json()).product;
+    assert.ok(dup.title.includes('(Salinan)'));
+    assert.notEqual(dup.id, 1);
+
+    // Add & delete testimonial
+    const addTesti = await fetch(`${ctx.baseUrl}/api/admin/testimonials`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ buyer_name: 'Dimas', city: 'Jakarta', item_name: 'Knalpot CBR 250RR', rating: 5, comment: 'Rekber super aman!' }),
+    });
+    assert.equal(addTesti.status, 201);
+    const testi = (await addTesti.json()).testimonial;
+    assert.equal(testi.buyer_name, 'Dimas');
+
+    const delTesti = await fetch(`${ctx.baseUrl}/api/admin/testimonials/${testi.id}`, {
+      method: 'DELETE',
+      headers: { Cookie: cookie },
+    });
+    assert.equal(delTesti.status, 200);
+  } finally {
+    await ctx.close();
+  }
+});

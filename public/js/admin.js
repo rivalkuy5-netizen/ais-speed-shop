@@ -6,7 +6,23 @@ const state = {
   products: [],
   orders: [],
   settings: null,
+  testimonials: [],
+  catalogSearch: '',
+  catalogSource: 'ALL',
+  catalogStatus: 'ALL',
 };
+
+let toastTimer = null;
+function showToast(msg, type = 'success') {
+  const el = document.getElementById('adminToast');
+  if (!el) return;
+  el.textContent = msg;
+  el.style.display = 'block';
+  el.style.background = type === 'error' ? '#dc2626' : '#059669';
+  el.style.color = '#ffffff';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3200);
+}
 
 async function checkAuth() {
   try {
@@ -27,16 +43,18 @@ async function showDashboard() {
 }
 
 async function refreshAll() {
-  const [sumRes, prodRes, ordRes, setRes] = await Promise.all([
+  const [sumRes, prodRes, ordRes, setRes, testiRes] = await Promise.all([
     apiFetch('/api/admin/summary'),
     apiFetch('/api/admin/products'),
     apiFetch('/api/admin/orders'),
     apiFetch('/api/admin/settings'),
+    apiFetch('/api/admin/testimonials'),
   ]);
   state.summary = sumRes.summary;
   state.products = prodRes.products;
   state.orders = ordRes.orders;
   state.settings = setRes.settings;
+  state.testimonials = testiRes.testimonials || [];
 
   renderKpis();
   renderTab();
@@ -74,6 +92,7 @@ function renderTab() {
   else if (state.tab === 'pending') renderPendingTab(box);
   else if (state.tab === 'catalog') renderCatalogTab(box);
   else if (state.tab === 'add') renderAddOfficialTab(box);
+  else if (state.tab === 'testimonials') renderTestimonialsTab(box);
   else if (state.tab === 'settings') renderSettingsTab(box);
 }
 
@@ -208,6 +227,7 @@ function renderPendingTab(box) {
               </td>
               <td>
                 <button class="btn btn-emerald btn-sm btn-approve" data-id="${p.id}" style="margin-bottom:6px;width:100%;">ACC Tayang</button><br/>
+                <button class="btn btn-primary btn-sm btn-edit-prod" data-id="${p.id}" style="margin-bottom:6px;width:100%;">Edit Dulu</button><br/>
                 <button class="btn btn-secondary btn-sm btn-reject" data-id="${p.id}" style="width:100%;">Tolak</button>
               </td>
             </tr>
@@ -224,8 +244,13 @@ function renderPendingTab(box) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'APPROVED' }),
       });
+      showToast('Barang disetujui & tayang di katalog!');
       await refreshAll();
     });
+  });
+
+  box.querySelectorAll('.btn-edit-prod').forEach((btn) => {
+    btn.addEventListener('click', () => openEditProductModal(Number(btn.dataset.id)));
   });
 
   box.querySelectorAll('.btn-reject').forEach((btn) => {
@@ -236,13 +261,81 @@ function renderPendingTab(box) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'REJECTED', reject_reason: reason }),
       });
+      showToast('Barang ditolak.', 'error');
       await refreshAll();
     });
   });
 }
 
+function openEditProductModal(productId) {
+  const p = state.products.find((item) => item.id === productId);
+  if (!p) return;
+  const modal = document.getElementById('editProductModal');
+  const form = document.getElementById('editProductForm');
+  const alertEl = document.getElementById('editProdAlert');
+  alertEl.className = 'form-alert';
+  alertEl.textContent = '';
+
+  form.reset();
+  form.elements.id.value = p.id;
+  form.elements.title.value = p.title || '';
+  form.elements.category.value = p.category || 'Knalpot & Performa';
+  form.elements.bike_type.value = p.bike_type || 'Universal';
+  form.elements.condition.value = p.condition || 'Baru';
+  form.elements.source_type.value = p.source_type || 'OFFICIAL';
+  form.elements.price.value = p.price || 10000;
+  form.elements.stock.value = p.stock ?? 0;
+  form.elements.status.value = p.status || 'APPROVED';
+  form.elements.location.value = p.location || '';
+  form.elements.description.value = p.description || '';
+  form.elements.seller_name.value = p.seller_name || '';
+  form.elements.seller_wa.value = p.seller_wa || '';
+  form.elements.seller_bank_name.value = p.seller_bank_name || '';
+  form.elements.seller_bank_account.value = p.seller_bank_account || '';
+  document.getElementById('editImgPreview').src = p.image_url || '/assets/prod_knalpot.jpg';
+  document.getElementById('editModalTitle').textContent = `Edit Postingan #${p.id}`;
+
+  modal.classList.add('open');
+  modal.setAttribute('aria-hidden', 'false');
+}
+
+function closeEditProductModal() {
+  const modal = document.getElementById('editProductModal');
+  modal.classList.remove('open');
+  modal.setAttribute('aria-hidden', 'true');
+}
+
 function renderCatalogTab(box) {
+  const q = state.catalogSearch.trim().toLowerCase();
+  const filtered = state.products.filter((p) => {
+    if (state.catalogSource !== 'ALL' && p.source_type !== state.catalogSource) return false;
+    if (state.catalogStatus !== 'ALL' && p.status !== state.catalogStatus) return false;
+    if (q) {
+      const hay = `${p.title} ${p.category} ${p.bike_type} ${p.seller_name} ${p.location}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
   box.innerHTML = `
+    <div class="kpi-card" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex:1;">
+        <input id="catSearchInput" value="${escHtml(state.catalogSearch)}" placeholder="Cari judul, kategori, penjual..." style="min-width:220px;flex:1;max-width:320px;background:var(--bg-slate);border:1px solid var(--border-strong);border-radius:8px;padding:8px 12px;font-size:13.5px;" />
+        <select id="catSourceFilter" style="background:var(--bg-slate);border:1px solid var(--border-strong);border-radius:8px;padding:8px 10px;font-size:13px;">
+          <option value="ALL" ${state.catalogSource === 'ALL' ? 'selected' : ''}>Semua Sumber</option>
+          <option value="OFFICIAL" ${state.catalogSource === 'OFFICIAL' ? 'selected' : ''}>OFFICIAL</option>
+          <option value="MEMBER" ${state.catalogSource === 'MEMBER' ? 'selected' : ''}>MEMBER</option>
+        </select>
+        <select id="catStatusFilter" style="background:var(--bg-slate);border:1px solid var(--border-strong);border-radius:8px;padding:8px 10px;font-size:13px;">
+          <option value="ALL" ${state.catalogStatus === 'ALL' ? 'selected' : ''}>Semua Status</option>
+          ${['APPROVED', 'PENDING', 'RESERVED', 'SOLD', 'REJECTED'].map((st) => `
+            <option value="${st}" ${state.catalogStatus === st ? 'selected' : ''}>${st}</option>
+          `).join('')}
+        </select>
+      </div>
+      <div style="font-size:13px;color:var(--text-secondary);">Menampilkan <strong>${filtered.length}</strong> dari ${state.products.length} postingan</div>
+    </div>
+
     <div class="table-wrap">
       <table>
         <thead>
@@ -256,37 +349,62 @@ function renderCatalogTab(box) {
           </tr>
         </thead>
         <tbody>
-          ${state.products.map((p) => `
+          ${filtered.length ? filtered.map((p) => `
             <tr>
               <td>
                 <div style="display:flex;gap:10px;align-items:center;">
-                  <img src="${escHtml(p.image_url)}" style="width:54px;height:42px;object-fit:cover;border-radius:6px;" />
+                  <img src="${escHtml(p.image_url)}" style="width:58px;height:44px;object-fit:cover;border-radius:6px;border:1px solid var(--border-subtle);" />
                   <div>
                     <strong>${escHtml(p.title)}</strong><br/>
-                    <span style="font-size:12px;color:#9ca3af;">${escHtml(p.category)} · ${escHtml(p.bike_type)}</span>
+                    <span style="font-size:12px;color:var(--text-secondary);">${escHtml(p.category)} · ${escHtml(p.bike_type)} · ${escHtml(p.condition)}</span><br/>
+                    <span style="font-size:11.5px;color:var(--text-muted);">${escHtml(p.location)}</span>
                   </div>
                 </div>
               </td>
               <td><span class="badge ${p.source_type === 'OFFICIAL' ? 'badge-official' : 'badge-member'}">${p.source_type}</span></td>
-              <td><input type="number" class="cat-price" data-id="${p.id}" value="${p.price}" style="width:120px;background:var(--bg-slate);border:1px solid var(--border-subtle);border-radius:6px;padding:6px;" /></td>
-              <td><input type="number" class="cat-stock" data-id="${p.id}" value="${p.stock}" min="0" style="width:70px;background:var(--bg-slate);border:1px solid var(--border-subtle);border-radius:6px;padding:6px;" /></td>
+              <td><input type="number" class="cat-price" data-id="${p.id}" value="${p.price}" style="width:118px;background:var(--bg-slate);border:1px solid var(--border-strong);border-radius:6px;padding:6px;" /></td>
+              <td><input type="number" class="cat-stock" data-id="${p.id}" value="${p.stock}" min="0" style="width:68px;background:var(--bg-slate);border:1px solid var(--border-strong);border-radius:6px;padding:6px;" /></td>
               <td>
-                <select class="cat-status" data-id="${p.id}" style="background:var(--bg-slate);border:1px solid var(--border-subtle);border-radius:6px;padding:6px;">
+                <select class="cat-status" data-id="${p.id}" style="background:var(--bg-slate);border:1px solid var(--border-strong);border-radius:6px;padding:6px;">
                   ${['APPROVED', 'PENDING', 'RESERVED', 'SOLD', 'REJECTED'].map((st) => `
                     <option value="${st}" ${p.status === st ? 'selected' : ''}>${st}</option>
                   `).join('')}
                 </select>
               </td>
               <td style="white-space:nowrap;">
-                <button class="btn btn-primary btn-sm btn-save-prod" data-id="${p.id}">Simpan</button>
-                <button class="btn btn-ghost btn-sm btn-del-prod" data-id="${p.id}">Hapus</button>
+                <div style="display:flex;flex-wrap:wrap;gap:4px;">
+                  <button class="btn btn-primary btn-sm btn-save-prod" data-id="${p.id}" title="Simpan harga, stok &amp; status">Simpan</button>
+                  <button class="btn btn-secondary btn-sm btn-edit-prod" data-id="${p.id}" title="Edit judul, foto, deskripsi, kategori &amp; penjual">Edit Lengkap</button>
+                  <button class="btn btn-ghost btn-sm btn-dup-prod" data-id="${p.id}" title="Duplikat postingan ini">Duplikat</button>
+                  <a href="/?produk=${p.id}" target="_blank" class="btn btn-ghost btn-sm" title="Buka halaman produk">Lihat</a>
+                  <button class="btn btn-ghost btn-sm btn-del-prod" data-id="${p.id}" style="color:#dc2626;">Hapus</button>
+                </div>
               </td>
             </tr>
-          `).join('')}
+          `).join('') : `<tr><td colspan="6" style="text-align:center;color:var(--text-secondary);padding:24px;">Tidak ada postingan yang cocok dengan filter.</td></tr>`}
         </tbody>
       </table>
     </div>
   `;
+
+  const searchInput = document.getElementById('catSearchInput');
+  searchInput.addEventListener('input', (e) => {
+    state.catalogSearch = e.target.value;
+    renderCatalogTab(box);
+    const nextInput = document.getElementById('catSearchInput');
+    if (nextInput) {
+      nextInput.focus();
+      nextInput.setSelectionRange(nextInput.value.length, nextInput.value.length);
+    }
+  });
+  document.getElementById('catSourceFilter').addEventListener('change', (e) => {
+    state.catalogSource = e.target.value;
+    renderCatalogTab(box);
+  });
+  document.getElementById('catStatusFilter').addEventListener('change', (e) => {
+    state.catalogStatus = e.target.value;
+    renderCatalogTab(box);
+  });
 
   box.querySelectorAll('.btn-save-prod').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -294,20 +412,50 @@ function renderCatalogTab(box) {
       const price = Number(box.querySelector(`.cat-price[data-id="${id}"]`).value);
       const stock = Number(box.querySelector(`.cat-stock[data-id="${id}"]`).value);
       const status = box.querySelector(`.cat-status[data-id="${id}"]`).value;
-      await apiFetch(`/api/admin/products/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ price, stock, status }),
-      });
-      await refreshAll();
+      btn.disabled = true;
+      try {
+        await apiFetch(`/api/admin/products/${id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ price, stock, status }),
+        });
+        showToast('Harga, stok & status berhasil disimpan!');
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+        btn.disabled = false;
+      }
+    });
+  });
+
+  box.querySelectorAll('.btn-edit-prod').forEach((btn) => {
+    btn.addEventListener('click', () => openEditProductModal(Number(btn.dataset.id)));
+  });
+
+  box.querySelectorAll('.btn-dup-prod').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        await apiFetch(`/api/admin/products/${btn.dataset.id}/duplicate`, { method: 'POST' });
+        showToast('Postingan berhasil diduplikat! Klik Edit Lengkap untuk ubah detailnya.');
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+        btn.disabled = false;
+      }
     });
   });
 
   box.querySelectorAll('.btn-del-prod').forEach((btn) => {
     btn.addEventListener('click', async () => {
       if (!confirm('Hapus barang ini dari katalog?')) return;
-      await apiFetch(`/api/admin/products/${btn.dataset.id}`, { method: 'DELETE' });
-      await refreshAll();
+      try {
+        const res = await apiFetch(`/api/admin/products/${btn.dataset.id}`, { method: 'DELETE' });
+        showToast(res.message || 'Barang berhasil dihapus dari katalog.');
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
     });
   });
 }
@@ -359,7 +507,11 @@ function renderAddOfficialTab(box) {
           <input name="stock" type="number" min="1" value="5" required />
         </div>
         <div class="form-group">
-          <label>Foto Produk (JPG/PNG/WEBP)</label>
+          <label>Lokasi Gudang / Workshop</label>
+          <input name="location" value="Workshop AIS Speed, Bekasi" placeholder="Contoh: Workshop AIS Speed, Bekasi" />
+        </div>
+        <div class="form-group full">
+          <label>Foto Produk (JPG/PNG/WEBP, maks 5MB)</label>
           <input name="image" type="file" accept="image/jpeg,image/png,image/webp" />
         </div>
         <div class="form-group full">
@@ -381,12 +533,99 @@ function renderAddOfficialTab(box) {
       await apiFetch('/api/admin/products', { method: 'POST', body: fd });
       alertEl.textContent = 'Stok resmi AIS Speed berhasil ditambahkan ke katalog!';
       alertEl.className = 'form-alert success';
+      showToast('Stok resmi berhasil ditambahkan!');
       e.target.reset();
       await refreshAll();
     } catch (err) {
       alertEl.textContent = err.message;
       alertEl.className = 'form-alert error';
     }
+  });
+}
+
+function renderTestimonialsTab(box) {
+  box.innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px;align-items:start;">
+      <div class="kpi-card">
+        <h3 style="font-family:var(--font-display);font-size:18px;margin-bottom:10px;">Tambah Testimoni Pembeli</h3>
+        <div id="testiAlert" class="form-alert"></div>
+        <form id="addTestiForm" class="form-grid" style="grid-template-columns:1fr;">
+          <div class="form-group">
+            <label>Nama Pembeli *</label>
+            <input name="buyer_name" required placeholder="Contoh: Raka Pratama" />
+          </div>
+          <div class="form-group">
+            <label>Kota</label>
+            <input name="city" placeholder="Contoh: Bandung" />
+          </div>
+          <div class="form-group">
+            <label>Barang yang Dibeli</label>
+            <input name="item_name" placeholder="Contoh: Knalpot Akrapovic R25" />
+          </div>
+          <div class="form-group">
+            <label>Rating (1-5)</label>
+            <select name="rating">
+              <option value="5">★★★★★ (5)</option>
+              <option value="4">★★★★☆ (4)</option>
+              <option value="3">★★★☆☆ (3)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Isi Testimoni *</label>
+            <textarea name="comment" rows="3" required placeholder="Pengalaman transaksi Rekber di AIS Speed..."></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary">Simpan Testimoni</button>
+        </form>
+      </div>
+
+      <div class="kpi-card">
+        <h3 style="font-family:var(--font-display);font-size:18px;margin-bottom:10px;">Testimoni Tayang (${state.testimonials.length})</h3>
+        ${state.testimonials.length ? state.testimonials.map((t) => `
+          <div style="padding:12px;border:1px solid var(--border-subtle);border-radius:10px;margin-bottom:10px;background:var(--bg-slate);display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">
+            <div>
+              <strong>${escHtml(t.buyer_name)}</strong> <span style="font-size:12px;color:var(--text-secondary);">· ${escHtml(t.city)} · ${escHtml(t.item_name)}</span><br/>
+              <span style="color:#f59e0b;font-size:13px;">${'★'.repeat(t.rating || 5)}</span>
+              <p style="font-size:13px;margin-top:4px;color:var(--text-primary);">"${escHtml(t.comment)}"</p>
+            </div>
+            <button class="btn btn-ghost btn-sm btn-del-testi" data-id="${t.id}" style="color:#dc2626;">Hapus</button>
+          </div>
+        `).join('') : '<p style="font-size:13px;color:var(--text-secondary);">Belum ada testimoni.</p>'}
+      </div>
+    </div>
+  `;
+
+  document.getElementById('addTestiForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const alertEl = document.getElementById('testiAlert');
+    const fd = new FormData(e.target);
+    try {
+      await apiFetch('/api/admin/testimonials', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          buyer_name: fd.get('buyer_name'),
+          city: fd.get('city'),
+          item_name: fd.get('item_name'),
+          rating: Number(fd.get('rating')),
+          comment: fd.get('comment'),
+        }),
+      });
+      showToast('Testimoni baru berhasil ditambahkan!');
+      e.target.reset();
+      await refreshAll();
+    } catch (err) {
+      alertEl.textContent = err.message;
+      alertEl.className = 'form-alert error';
+    }
+  });
+
+  box.querySelectorAll('.btn-del-testi').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('Hapus testimoni ini?')) return;
+      await apiFetch(`/api/admin/testimonials/${btn.dataset.id}`, { method: 'DELETE' });
+      showToast('Testimoni dihapus.');
+      await refreshAll();
+    });
   });
 }
 
@@ -557,6 +796,49 @@ document.querySelectorAll('.admin-tabs .tab-pill').forEach((btn) => {
     state.tab = btn.dataset.tab;
     renderTab();
   });
+});
+
+document.getElementById('btnCloseEditModal').addEventListener('click', closeEditProductModal);
+document.getElementById('btnCancelEditModal').addEventListener('click', closeEditProductModal);
+document.getElementById('editProductModal').addEventListener('click', (e) => {
+  if (e.target.id === 'editProductModal') closeEditProductModal();
+});
+
+document.getElementById('editProductForm').elements.image.addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (file) {
+    document.getElementById('editImgPreview').src = URL.createObjectURL(file);
+  }
+});
+
+document.getElementById('editProductForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const id = form.elements.id.value;
+  const alertEl = document.getElementById('editProdAlert');
+  const submitBtn = document.getElementById('btnSubmitEditProd');
+  submitBtn.disabled = true;
+  submitBtn.textContent = 'Menyimpan...';
+  try {
+    const fd = new FormData(form);
+    fd.delete('id');
+    if (!form.elements.image.files?.length) {
+      fd.delete('image');
+    }
+    await apiFetch(`/api/admin/products/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: fd,
+    });
+    closeEditProductModal();
+    showToast('Postingan produk berhasil diperbarui!');
+    await refreshAll();
+  } catch (err) {
+    alertEl.textContent = err.message;
+    alertEl.className = 'form-alert error';
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Simpan Perubahan';
+  }
 });
 
 checkAuth();

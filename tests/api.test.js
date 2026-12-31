@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../server/app.js';
+import { seedInitialData } from '../server/db.js';
 
 async function startTestServer() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ais-speed-test-'));
@@ -535,6 +536,33 @@ test('Multi-photo gallery (up to 6 photos), edit keep_images, and member block/u
       body: JSON.stringify({ email: 'oknum@example.com', password: 'password123' }),
     });
     assert.equal(blockedLogin.status, 403);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Deleted catalog and testimonials stay permanently deleted across server restarts', async () => {
+  const ctx = await startTestServer();
+  try {
+    const loginRes = await fetch(`${ctx.baseUrl}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'aisspeed2026' }),
+    });
+    const cookie = loginRes.headers.get('set-cookie').split(';')[0];
+
+    const delProds = await fetch(`${ctx.baseUrl}/api/admin/products`, { method: 'DELETE', headers: { Cookie: cookie } });
+    assert.equal(delProds.status, 200);
+    const delTesti = await fetch(`${ctx.baseUrl}/api/admin/testimonials`, { method: 'DELETE', headers: { Cookie: cookie } });
+    assert.equal(delTesti.status, 200);
+
+    // Simulate Render Free waking up & calling seedInitialData again
+    await seedInitialData(ctx.db);
+
+    const prods = await (await fetch(`${ctx.baseUrl}/api/products`)).json();
+    const testi = await (await fetch(`${ctx.baseUrl}/api/testimonials`)).json();
+    assert.equal(prods.products.length, 0);
+    assert.equal(testi.testimonials.length, 0);
   } finally {
     await ctx.close();
   }

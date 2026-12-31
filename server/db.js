@@ -396,6 +396,11 @@ export async function getSettingsMap(db) {
 }
 
 export async function seedInitialData(db) {
+  const seedFlag = await db.get("SELECT value FROM settings WHERE key = 'initial_seed_done'");
+  if (seedFlag?.value === '1') {
+    return;
+  }
+
   const prodCount = Number((await db.get('SELECT COUNT(*) AS cnt FROM products'))?.cnt || 0);
   if (prodCount === 0) {
     const seedProducts = [
@@ -601,5 +606,8 @@ export async function seedInitialData(db) {
       );
     }
   }
+  await db.run(
+    "INSERT INTO settings (key, value) VALUES ('initial_seed_done', '1') ON CONFLICT (key) DO UPDATE SET value = '1'"
+  );
   // Orders intentionally start empty (0) so public transaction history is 100% real from day one.
 }

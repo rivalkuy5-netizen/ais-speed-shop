@@ -275,6 +275,13 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
     return res.json({ ok: true });
   }));
 
+  router.delete('/products', requireAdmin, asyncRoute(async (_req, res) => {
+    await db.run('DELETE FROM products WHERE id NOT IN (SELECT DISTINCT product_id FROM orders)');
+    await db.run("UPDATE products SET status = 'SOLD', stock = 0 WHERE id IN (SELECT DISTINCT product_id FROM orders)");
+    await db.run("INSERT INTO settings (key, value) VALUES ('initial_seed_done', '1') ON CONFLICT (key) DO UPDATE SET value = '1'");
+    return res.json({ message: 'Semua produk tanpa riwayat order berhasil dihapus permanen!' });
+  }));
+
   router.get('/testimonials', requireAdmin, asyncRoute(async (_req, res) => {
     const testimonials = await db.all('SELECT * FROM testimonials ORDER BY id DESC');
     res.json({ testimonials });
@@ -305,6 +312,12 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
     const id = Number(req.params.id);
     await db.run('DELETE FROM testimonials WHERE id = ?', id);
     return res.json({ ok: true });
+  }));
+
+  router.delete('/testimonials', requireAdmin, asyncRoute(async (_req, res) => {
+    await db.run('DELETE FROM testimonials');
+    await db.run("INSERT INTO settings (key, value) VALUES ('initial_seed_done', '1') ON CONFLICT (key) DO UPDATE SET value = '1'");
+    return res.json({ message: 'Semua testimoni berhasil dihapus permanen!' });
   }));
 
   // Member directory & block/unblock management

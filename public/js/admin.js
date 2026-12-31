@@ -474,7 +474,10 @@ function renderCatalogTab(box) {
           `).join('')}
         </select>
       </div>
-      <div style="font-size:13px;color:var(--text-secondary);">Menampilkan <strong>${filtered.length}</strong> dari ${state.products.length} postingan</div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span style="font-size:13px;color:var(--text-secondary);">Menampilkan <strong>${filtered.length}</strong> dari ${state.products.length} postingan</span>
+        ${state.products.length ? '<button type="button" id="btnDelAllProducts" class="btn btn-ghost btn-sm" style="color:#dc2626;border:1px solid #fecaca;">Hapus Semua Katalog</button>' : ''}
+      </div>
     </div>
 
     <div class="table-wrap">
@@ -545,6 +548,13 @@ function renderCatalogTab(box) {
   document.getElementById('catStatusFilter').addEventListener('change', (e) => {
     state.catalogStatus = e.target.value;
     renderCatalogTab(box);
+  });
+
+  document.getElementById('btnDelAllProducts')?.addEventListener('click', async () => {
+    if (!confirm('Hapus SEMUA postingan katalog permanen? (Data yang sudah terhapus tidak akan muncul lagi)')) return;
+    const res = await apiFetch('/api/admin/products', { method: 'DELETE' });
+    showToast(res.message || 'Semua katalog berhasil dihapus permanen!');
+    await refreshAll();
   });
 
   box.querySelectorAll('.btn-save-prod').forEach((btn) => {
@@ -806,7 +816,10 @@ function renderTestimonialsTab(box) {
       </div>
 
       <div class="kpi-card">
-        <h3 style="font-family:var(--font-display);font-size:18px;margin-bottom:10px;">Testimoni Tayang (${state.testimonials.length})</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+          <h3 style="font-family:var(--font-display);font-size:18px;margin:0;">Testimoni Tayang (${state.testimonials.length})</h3>
+          ${state.testimonials.length ? '<button type="button" id="btnDelAllTesti" class="btn btn-ghost btn-sm" style="color:#dc2626;border:1px solid #fecaca;">Hapus Semua</button>' : ''}
+        </div>
         ${state.testimonials.length ? state.testimonials.map((t) => `
           <div style="padding:12px;border:1px solid var(--border-subtle);border-radius:10px;margin-bottom:10px;background:var(--bg-slate);display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">
             <div>
@@ -820,6 +833,13 @@ function renderTestimonialsTab(box) {
       </div>
     </div>
   `;
+
+  document.getElementById('btnDelAllTesti')?.addEventListener('click', async () => {
+    if (!confirm('Hapus SEMUA testimoni permanen?')) return;
+    const res = await apiFetch('/api/admin/testimonials', { method: 'DELETE' });
+    showToast(res.message || 'Semua testimoni berhasil dihapus permanen!');
+    await refreshAll();
+  });
 
   document.getElementById('addTestiForm').addEventListener('submit', async (e) => {
     e.preventDefault();

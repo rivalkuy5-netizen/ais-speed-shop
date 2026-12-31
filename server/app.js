@@ -34,15 +34,21 @@ export function createApp({
     res.json({ ok: true, service: 'ais-speed-shop', company: 'CV Hasil USA' });
   });
 
+  function getBaseUrl(req) {
+    const host = req.get('host');
+    if (host) return `${req.protocol}://${host}`.replace(/\/+$/, '');
+    return (process.env.SITE_URL || 'https://ais-speed-shop.onrender.com').replace(/\/+$/, '');
+  }
+
   app.get('/robots.txt', (req, res) => {
-    const base = process.env.SITE_URL || `${req.protocol}://${req.get('host')}`;
+    const base = getBaseUrl(req);
     res.type('text/plain').send(
       `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/admin\n\nSitemap: ${base}/sitemap.xml\n`
     );
   });
 
   app.get('/sitemap.xml', (req, res) => {
-    const base = (process.env.SITE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    const base = getBaseUrl(req);
     const products = db.prepare("SELECT id, slug, created_at FROM products WHERE status IN ('APPROVED', 'RESERVED') ORDER BY id DESC").all();
     const today = new Date().toISOString().slice(0, 10);
     const urls = [

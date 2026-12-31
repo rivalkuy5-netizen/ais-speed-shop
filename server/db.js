@@ -21,6 +21,12 @@ export const DEFAULT_SETTINGS = {
   official_free_fee: '1',
   bgm_url: '/assets/bgm_paddock.mp3',
   bgm_enabled: '1',
+  promo_banner: 'REKBER RESMI CV HASIL USA — Stok Official AIS Speed GRATIS Biaya Rekber (Rp0) · Titip Jual Member 0% Potongan!',
+  social_instagram: '',
+  social_tiktok: '',
+  social_youtube: '',
+  telegram_bot_token: '',
+  telegram_chat_id: '',
 };
 
 export function initDb(dbPath) {
@@ -118,9 +124,19 @@ export function initDb(dbPath) {
   if (!prodCols.includes('user_id')) {
     db.exec('ALTER TABLE products ADD COLUMN user_id INTEGER');
   }
+  if (!prodCols.includes('gallery_images')) {
+    db.exec("ALTER TABLE products ADD COLUMN gallery_images TEXT NOT NULL DEFAULT '[]'");
+  }
   const orderCols = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
   if (!orderCols.includes('user_id')) {
     db.exec('ALTER TABLE orders ADD COLUMN user_id INTEGER');
+  }
+  if (!orderCols.includes('payout_proof_url')) {
+    db.exec("ALTER TABLE orders ADD COLUMN payout_proof_url TEXT NOT NULL DEFAULT ''");
+  }
+  const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (!userCols.includes('is_blocked')) {
+    db.exec('ALTER TABLE users ADD COLUMN is_blocked INTEGER NOT NULL DEFAULT 0');
   }
 
   const upsertSetting = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
@@ -137,6 +153,35 @@ export function initDb(dbPath) {
   }
 
   return db;
+}
+
+export function parseProductImages(product) {
+  if (!product) return [];
+  let list = [];
+  if (product.gallery_images) {
+    try {
+      const parsed = JSON.parse(product.gallery_images);
+      if (Array.isArray(parsed)) {
+        list = parsed.filter((u) => typeof u === 'string' && u.trim()).map((u) => u.trim());
+      }
+    } catch (_) {}
+  }
+  if (!list.length && product.image_url) {
+    list = [product.image_url];
+  } else if (product.image_url && !list.includes(product.image_url)) {
+    list.unshift(product.image_url);
+  }
+  return [...new Set(list)].slice(0, 6);
+}
+
+export function normalizeProduct(product) {
+  if (!product) return null;
+  const images = parseProductImages(product);
+  return {
+    ...product,
+    image_url: images[0] || product.image_url || '/assets/prod_knalpot.jpg',
+    images,
+  };
 }
 
 export function getSettingsMap(db) {

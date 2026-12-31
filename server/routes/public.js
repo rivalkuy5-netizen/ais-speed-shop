@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
-import { getSettingsMap } from '../db.js';
+import { getSettingsMap, normalizeProduct } from '../db.js';
+import { sendAdminTelegram } from '../notify.js';
 import { calculateEscrowBreakdown } from '../fees.js';
 import {
   hashPassword,
@@ -101,6 +102,9 @@ export function createPublicRouter(db, upload) {
     if (!user || !verifyPassword(password || '', user.password_hash)) {
       return res.status(401).json({ error: 'Email atau password salah.' });
     }
+    if (user.is_blocked) {
+      return res.status(403).json({ error: 'Akun Anda sedang dinonaktifkan oleh Admin AIS Speed.' });
+    }
     const token = createUserSession(user);
     res.cookie('ais_user_session', token, {
       httpOnly: true,
@@ -119,7 +123,7 @@ export function createPublicRouter(db, upload) {
   router.get('/auth/me', (req, res) => {
     if (!req.user) return res.json({ user: null, orders: [], listings: [] });
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-    if (!user) return res.json({ user: null, orders: [], listings: [] });
+    if (!user || user.is_blocked) return res.json({ user: null, orders: [], listings: [] });
 
     const orders = db.prepare(`
       SELECT o.order_code, o.item_price, o.escrow_fee, o.total_amount, o.courier,
@@ -190,6 +194,10 @@ export function createPublicRouter(db, upload) {
         official_free_fee: s.official_free_fee === '1',
         bgm_url: s.bgm_url || '/assets/bgm_paddock.mp3',
         bgm_enabled: s.bgm_enabled !== '0',
+        promo_banner: s.promo_banner || '',
+        social_instagram: s.social_instagram || '',
+        social_tiktok: s.social_tiktok || '',
+        social_youtube: s.social_youtube || '',
       },
       stats: {
         total_transactions: totalTransactions,
@@ -269,36 +277,40 @@ export function createPublicRouter(db, upload) {
 
     const rows = db.prepare(`
       SELECT id, title, slug, category, bike_type, condition, price, stock, source_type,
-             description, location, image_url, seller_name, seller_bank_name, status, created_at
+             description, location, image_url, gallery_images, seller_name, seller_bank_name, status, created_at
       FROM products
       WHERE ${where.join(' AND ')}
       ORDER BY ${orderBy}
     `).all(...params);
 
     const settings = getSettingsMap(db);
-    const products = rows.map((p) => ({
-      ...p,
-      fee_preview: calculateEscrowBreakdown({
-        itemPrice: p.price,
-        sourceType: p.source_type,
-        sellerBankName: p.seller_bank_name,
-        settings,
-      }),
-    }));
+    const products = rows.map((raw) => {
+      const p = normalizeProduct(raw);
+      return {
+        ...p,
+        fee_preview: calculateEscrowBreakdown({
+          itemPrice: p.price,
+          sourceType: p.source_type,
+          sellerBankName: p.seller_bank_name,
+          settings,
+        }),
+      };
+    });
 
     res.json({ products });
   });
 
   router.get('/products/:id', (req, res) => {
     const id = Number(req.params.id);
-    const p = db.prepare(`
+    const raw = db.prepare(`
       SELECT id, title, slug, category, bike_type, condition, price, stock, source_type,
-             description, location, image_url, seller_name, seller_bank_name, status, created_at
+             description, location, image_url, gallery_images, seller_name, seller_bank_name, status, created_at
       FROM products
       WHERE id = ? AND status IN ('APPROVED', 'RESERVED', 'SOLD')
     `).get(id);
 
-    if (!p) return res.status(404).json({ error: 'Produk tidak ditemukan.' });
+    if (!raw) return res.status(404).json({ error: 'Produk tidak ditemukan.' });
+    const p = normalizeProduct(raw);
     const settings = getSettingsMap(db);
     return res.json({
       product: {
@@ -313,7 +325,12 @@ export function createPublicRouter(db, upload) {
     });
   });
 
-  router.post('/products/submit', upload.single('image'), (req, res) => {
+  const submitImagesUpload = upload.fields([
+    { name: 'image', maxCount: 1 },
+    { name: 'images', maxCount: 6 },
+  ]);
+
+  router.post('/products/submit', submitImagesUpload, (req, res) => {
     const {
       title, category, bike_type, condition, price,
       location, description, seller_name, seller_wa,
@@ -325,15 +342,22 @@ export function createPublicRouter(db, upload) {
       return res.status(400).json({ error: 'Mohon lengkapi semua kolom wajib (harga minimal Rp10.000).' });
     }
 
-    const imageUrl = req.file ? `/uploads/${req.file.filename}` : '/assets/prod_shock.jpg';
+    const uploadedFiles = [
+      ...(req.files?.image || []),
+      ...(req.files?.images || []),
+    ].slice(0, 6);
+    const uploadedUrls = uploadedFiles.map((f) => `/uploads/${f.filename}`);
+    const imageUrl = uploadedUrls[0] || '/assets/prod_shock.jpg';
+    const galleryJson = JSON.stringify(uploadedUrls.length ? uploadedUrls : [imageUrl]);
+
     const slug = slugify(title);
     const userId = req.user ? req.user.id : null;
     const info = db.prepare(`
       INSERT INTO products (
         title, slug, category, bike_type, condition, price, stock, source_type,
-        description, location, image_url, seller_name, seller_wa,
+        description, location, image_url, gallery_images, seller_name, seller_wa,
         seller_bank_name, seller_bank_account, status, user_id
-      ) VALUES (?, ?, ?, ?, ?, ?, 1, 'MEMBER', ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, 1, 'MEMBER', ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)
     `).run(
       String(title).trim(),
       slug,
@@ -344,6 +368,7 @@ export function createPublicRouter(db, upload) {
       String(description).trim(),
       String(location).trim(),
       imageUrl,
+      galleryJson,
       String(seller_name).trim(),
       String(seller_wa).trim(),
       String(seller_bank_name).trim(),
@@ -351,7 +376,11 @@ export function createPublicRouter(db, upload) {
       userId
     );
 
-    const created = db.prepare('SELECT id, title, status, image_url FROM products WHERE id = ?').get(info.lastInsertRowid);
+    const created = normalizeProduct(db.prepare('SELECT id, title, status, image_url, gallery_images FROM products WHERE id = ?').get(info.lastInsertRowid));
+    sendAdminTelegram(
+      getSettingsMap(db),
+      `📦 TITIP JUAL BARU (Menunggu ACC)\nProduk: ${created.title}\nHarga: Rp${numPrice.toLocaleString('id-ID')}\nPenjual: ${seller_name} (${seller_wa})\nFoto: ${created.images.length} gambar\nCek di Panel Admin.`
+    );
     return res.status(201).json({
       message: 'Barang berhasil diajukan! Menunggu verifikasi Admin AIS Speed sebelum tayang di katalog.',
       product: created,
@@ -418,6 +447,10 @@ export function createPublicRouter(db, upload) {
 
       db.exec('COMMIT');
       const order = db.prepare('SELECT * FROM orders WHERE order_code = ?').get(orderCode);
+      sendAdminTelegram(
+        settings,
+        `🛒 ORDER REKBER BARU!\nKode: ${orderCode}\nBarang: ${prod.title}\nPembeli: ${buyer_name} (${buyer_wa})\nTotal Transfer: Rp${calc.totalAmount.toLocaleString('id-ID')}\nKurir: ${courierClean} (${method})`
+      );
       return res.status(201).json({
         order,
         payment: {
@@ -455,6 +488,10 @@ export function createPublicRouter(db, upload) {
     `).run(proofUrl, code);
 
     const updated = db.prepare('SELECT order_code, status, payment_proof_url, updated_at FROM orders WHERE order_code = ?').get(code);
+    sendAdminTelegram(
+      getSettingsMap(db),
+      `💸 BUKTI TRANSFER MASUK!\nKode Order: ${code}\nPembeli: ${existing.buyer_name}\nNominal: Rp${existing.total_amount.toLocaleString('id-ID')}\nSilakan cek mutasi & verifikasi di Panel Admin.`
+    );
     return res.json({ message: 'Bukti transfer diterima! Admin AIS Speed sedang memverifikasi dana.', order: updated });
   });
 
@@ -488,6 +525,7 @@ export function createPublicRouter(db, upload) {
         courier: row.courier,
         tracking_number: row.tracking_number,
         has_proof: Boolean(row.payment_proof_url),
+        has_payout_proof: Boolean(row.payout_proof_url),
         status: row.status,
         created_at: row.created_at,
         updated_at: row.updated_at,
@@ -517,6 +555,10 @@ export function createPublicRouter(db, upload) {
     `).run(code);
 
     const updated = db.prepare('SELECT order_code, status, updated_at FROM orders WHERE order_code = ?').get(code);
+    sendAdminTelegram(
+      getSettingsMap(db),
+      `✅ BARANG DITERIMA PEMBELI!\nKode Order: ${code}\nPembeli: ${order.buyer_name}\nDana siap dicairkan ke penjual: Rp${order.seller_payout.toLocaleString('id-ID')}`
+    );
     return res.json({
       message: 'Konfirmasi diterima! Admin AIS Speed (CV Hasil USA) akan segera memproses pencairan dana ke penjual.',
       order: updated,

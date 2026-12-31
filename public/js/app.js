@@ -279,6 +279,25 @@ async function loadPublicSettings() {
     <span>Pencairan Dana: <strong>Sesama ${escHtml(settings.bank_name)} Gratis</strong> / Beda Bank <strong>-${formatRupiah(settings.interbank_fee)}</strong> (ditanggung penerima).</span>
   `;
 
+  const promoEl = document.getElementById('promoBannerBar');
+  if (promoEl) {
+    if (settings.promo_banner && settings.promo_banner.trim()) {
+      promoEl.textContent = settings.promo_banner.trim();
+      promoEl.style.display = 'block';
+    } else {
+      promoEl.style.display = 'none';
+    }
+  }
+
+  const socEl = document.getElementById('footerSocials');
+  if (socEl) {
+    const links = [];
+    if (settings.social_instagram) links.push(`<a href="${escHtml(settings.social_instagram)}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Instagram</a>`);
+    if (settings.social_tiktok) links.push(`<a href="${escHtml(settings.social_tiktok)}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">TikTok</a>`);
+    if (settings.social_youtube) links.push(`<a href="${escHtml(settings.social_youtube)}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">YouTube</a>`);
+    socEl.innerHTML = links.join('');
+  }
+
   initPaddockBgm(settings);
 }
 
@@ -411,13 +430,32 @@ async function openProductDetail(id) {
     ? 'Stok Resmi AIS Speed (CV Hasil USA)'
     : 'Barang Titip Jual Terverifikasi';
 
+  const images = (Array.isArray(p.images) && p.images.length ? p.images : [p.image_url]).slice(0, 6);
+  const prodUrl = `${window.location.origin}/?produk=${p.id}`;
+  const askWaHref = waLink(
+    s.admin_wa,
+    `Halo Admin ${s.brand_name} (${s.company_name}), saya mau tanya / nego soal part ini:\n- Produk: ${p.title}\n- Harga: ${formatRupiah(p.price)}\n- Link: ${prodUrl}`
+  );
+
   const body = document.getElementById('detailModalBody');
   body.innerHTML = `
     <div class="detail-grid">
       <div>
-        <div class="detail-img">
-          <img src="${escHtml(p.image_url)}" alt="${escHtml(p.title)}" />
+        <div class="detail-img" style="position:relative;cursor:zoom-in;" id="detailMainImgWrap" title="Klik untuk perbesar foto">
+          <img id="detailMainImg" src="${escHtml(images[0])}" alt="${escHtml(p.title)}" />
+          <span id="detailImgCounter" style="position:absolute;bottom:10px;right:10px;background:rgba(15,23,42,0.75);color:#fff;font-size:11.5px;font-weight:700;padding:4px 9px;border-radius:999px;">
+            ${images.length > 1 ? `1 / ${images.length} · Klik Zoom` : 'Klik Zoom'}
+          </span>
         </div>
+        ${images.length > 1 ? `
+          <div id="detailThumbStrip" style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:8px;">
+            ${images.map((url, idx) => `
+              <button type="button" class="detail-thumb-btn" data-idx="${idx}" data-url="${escHtml(url)}" style="padding:0;border:2px solid ${idx === 0 ? '#dc2626' : '#e2e8f0'};border-radius:8px;overflow:hidden;background:#fff;cursor:pointer;aspect-ratio:1/1;">
+                <img src="${escHtml(url)}" alt="Foto ${idx + 1}" style="width:100%;height:100%;object-fit:cover;display:block;" />
+              </button>
+            `).join('')}
+          </div>
+        ` : ''}
         <div class="notice-box notice-emerald" style="margin-top:12px;">
           <strong>Garansi Rekber CV Hasil USA:</strong> Uang Anda aman 100% di rekening resmi perusahaan. Penjual baru dibayar setelah barang diterima sesuai deskripsi.
         </div>
@@ -454,16 +492,43 @@ async function openProductDetail(id) {
           </div>
         </div>
 
-        ${isReserved
-          ? `<button class="btn btn-secondary" disabled style="width:100%;opacity:0.65;cursor:not-allowed;">Barang Sedang Dibooking Pembeli Lain</button>`
-          : `<button class="btn btn-primary" id="btnStartCheckout" style="width:100%;">Beli Aman via Rekber (${formatRupiah(f.totalAmount)})</button>`
-        }
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${isReserved
+            ? `<button class="btn btn-secondary" disabled style="width:100%;opacity:0.65;cursor:not-allowed;">Barang Sedang Dibooking Pembeli Lain</button>`
+            : `<button class="btn btn-primary" id="btnStartCheckout" style="width:100%;">Beli Aman via Rekber (${formatRupiah(f.totalAmount)})</button>`
+          }
+          <a href="${askWaHref}" target="_blank" rel="noopener" class="btn btn-emerald" style="width:100%;text-align:center;">
+            Tanya Admin / Nego via WhatsApp
+          </a>
+        </div>
       </div>
     </div>
     <div id="checkoutContainer" style="margin-top:20px;"></div>
   `;
 
   openModal('modalDetail');
+
+  const mainImg = document.getElementById('detailMainImg');
+  const counterEl = document.getElementById('detailImgCounter');
+  document.getElementById('detailMainImgWrap').addEventListener('click', () => {
+    const lb = document.getElementById('imgLightbox');
+    const target = document.getElementById('imgLightboxTarget');
+    if (lb && target) {
+      target.src = mainImg.src;
+      lb.style.display = 'flex';
+    }
+  });
+
+  body.querySelectorAll('.detail-thumb-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.idx);
+      mainImg.src = btn.dataset.url;
+      counterEl.textContent = `${idx + 1} / ${images.length} · Klik Zoom`;
+      body.querySelectorAll('.detail-thumb-btn').forEach((b) => {
+        b.style.borderColor = Number(b.dataset.idx) === idx ? '#dc2626' : '#e2e8f0';
+      });
+    });
+  });
 
   const btnCheckout = document.getElementById('btnStartCheckout');
   if (btnCheckout) {
@@ -845,16 +910,48 @@ document.getElementById('sellBankInput').addEventListener('input', (e) => {
   }
 });
 
+const sellImagesInput = document.getElementById('sellImagesInput');
+if (sellImagesInput) {
+  sellImagesInput.addEventListener('change', (e) => {
+    const strip = document.getElementById('sellImgPreviewStrip');
+    const files = Array.from(e.target.files || []);
+    if (files.length > 6) {
+      alert('Maksimal 6 foto per produk. Hanya 6 foto pertama yang akan dipakai.');
+    }
+    const picked = files.slice(0, 6);
+    strip.innerHTML = picked.map((f, idx) => `
+      <div style="position:relative;width:64px;height:64px;border-radius:8px;overflow:hidden;border:1px solid var(--border-strong);">
+        <img src="${URL.createObjectURL(f)}" style="width:100%;height:100%;object-fit:cover;" />
+        <span style="position:absolute;bottom:2px;right:2px;background:rgba(15,23,42,0.75);color:#fff;font-size:10px;padding:1px 4px;border-radius:4px;">${idx + 1}</span>
+      </div>
+    `).join('');
+  });
+}
+
+const imgLightbox = document.getElementById('imgLightbox');
+if (imgLightbox) {
+  const closeLb = () => { imgLightbox.style.display = 'none'; };
+  imgLightbox.addEventListener('click', closeLb);
+  document.getElementById('btnCloseLightbox')?.addEventListener('click', closeLb);
+}
+
 document.getElementById('sellForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const alertEl = document.getElementById('sellAlert');
   alertEl.className = 'form-alert';
   const fd = new FormData(e.target);
+  const files = Array.from(sellImagesInput?.files || []);
+  if (files.length > 6) {
+    fd.delete('images');
+    files.slice(0, 6).forEach((f) => fd.append('images', f));
+  }
   try {
     const res = await apiFetch('/api/products/submit', { method: 'POST', body: fd });
     alertEl.textContent = res.message;
     alertEl.className = 'form-alert success';
     e.target.reset();
+    const strip = document.getElementById('sellImgPreviewStrip');
+    if (strip) strip.innerHTML = '';
     if (state.user) loadCurrentUser();
   } catch (err) {
     alertEl.textContent = err.message;

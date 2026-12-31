@@ -456,3 +456,86 @@ test('Admin full product edit (multipart + image), duplicate, and testimonials C
     await ctx.close();
   }
 });
+
+test('Multi-photo gallery (up to 6 photos), edit keep_images, and member block/unblock', async () => {
+  const ctx = await startTestServer();
+  try {
+    const loginRes = await fetch(`${ctx.baseUrl}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'aisspeed2026' }),
+    });
+    const cookie = loginRes.headers.get('set-cookie').split(';')[0];
+
+    // Upload 6 photos on new official product
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const fd = new FormData();
+    fd.append('title', 'Velg Forged 6 Foto Test');
+    fd.append('category', 'Kaki-Kaki & Rem');
+    fd.append('bike_type', 'Sport / Naked');
+    fd.append('condition', 'Baru');
+    fd.append('price', '4500000');
+    fd.append('stock', '2');
+    fd.append('description', 'Velg forged lengkap 6 sudut foto.');
+    for (let i = 1; i <= 6; i++) {
+      fd.append('images', new Blob([pngBytes], { type: 'image/png' }), `velg_${i}.png`);
+    }
+
+    const createRes = await fetch(`${ctx.baseUrl}/api/admin/products`, {
+      method: 'POST',
+      headers: { Cookie: cookie },
+      body: fd,
+    });
+    assert.equal(createRes.status, 201);
+    const created = (await createRes.json()).product;
+    assert.equal(created.images.length, 6);
+
+    // Edit gallery: keep 3 existing + add 1 new = 4 total
+    const editFd = new FormData();
+    editFd.append('keep_images', JSON.stringify(created.images.slice(0, 3)));
+    editFd.append('images', new Blob([pngBytes], { type: 'image/png' }), 'velg_extra.png');
+    const editRes = await fetch(`${ctx.baseUrl}/api/admin/products/${created.id}`, {
+      method: 'PATCH',
+      headers: { Cookie: cookie },
+      body: editFd,
+    });
+    assert.equal(editRes.status, 200);
+    const edited = (await editRes.json()).product;
+    assert.equal(edited.images.length, 4);
+
+    // Register a member, then block them via admin API
+    const reg = await fetch(`${ctx.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Oknum Test',
+        email: 'oknum@example.com',
+        phone_wa: '081200001111',
+        password: 'password123',
+      }),
+    });
+    assert.equal(reg.status, 201);
+    const member = (await reg.json()).user;
+
+    const usersRes = await fetch(`${ctx.baseUrl}/api/admin/users`, { headers: { Cookie: cookie } });
+    assert.equal(usersRes.status, 200);
+    const users = (await usersRes.json()).users;
+    assert.ok(users.some((u) => u.id === member.id));
+
+    const blockRes = await fetch(`${ctx.baseUrl}/api/admin/users/${member.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ is_blocked: true }),
+    });
+    assert.equal(blockRes.status, 200);
+
+    const blockedLogin = await fetch(`${ctx.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'oknum@example.com', password: 'password123' }),
+    });
+    assert.equal(blockedLogin.status, 403);
+  } finally {
+    await ctx.close();
+  }
+});

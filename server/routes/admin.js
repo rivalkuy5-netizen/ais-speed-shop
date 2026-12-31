@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import express from 'express';
-import { getSettingsMap } from '../db.js';
+import { getSettingsMap, normalizeProduct, parseProductImages } from '../db.js';
 import { hashPassword, verifyPassword, createSession, destroySession, requireAdmin } from '../auth.js';
 
 function slugify(text) {
@@ -97,12 +97,17 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
     });
   });
 
+  const productImagesUpload = upload.fields([
+    { name: 'image', maxCount: 1 },
+    { name: 'images', maxCount: 6 },
+  ]);
+
   router.get('/products', requireAdmin, (_req, res) => {
-    const products = db.prepare('SELECT * FROM products ORDER BY CASE WHEN status=\'PENDING\' THEN 0 ELSE 1 END, id DESC').all();
-    res.json({ products });
+    const products = db.prepare("SELECT * FROM products ORDER BY CASE WHEN status='PENDING' THEN 0 ELSE 1 END, id DESC").all();
+    res.json({ products: products.map(normalizeProduct) });
   });
 
-  router.post('/products', requireAdmin, upload.single('image'), (req, res) => {
+  router.post('/products', requireAdmin, productImagesUpload, (req, res) => {
     const { title, category, bike_type, condition, price, stock, description, location } = req.body || {};
     const numPrice = Math.round(Number(price) || 0);
     const numStock = Math.max(1, Math.round(Number(stock) || 1));
@@ -111,13 +116,20 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
     }
 
     const s = getSettingsMap(db);
-    const imageUrl = req.file ? `/uploads/${req.file.filename}` : '/assets/prod_knalpot.jpg';
+    const uploadedFiles = [
+      ...(req.files?.image || []),
+      ...(req.files?.images || []),
+    ].slice(0, 6);
+    const uploadedUrls = uploadedFiles.map((f) => `/uploads/${f.filename}`);
+    const imageUrl = uploadedUrls[0] || '/assets/prod_knalpot.jpg';
+    const galleryJson = JSON.stringify(uploadedUrls.length ? uploadedUrls : [imageUrl]);
+
     const info = db.prepare(`
       INSERT INTO products (
         title, slug, category, bike_type, condition, price, stock, source_type,
-        description, location, image_url, seller_name, seller_wa,
+        description, location, image_url, gallery_images, seller_name, seller_wa,
         seller_bank_name, seller_bank_account, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'OFFICIAL', ?, ?, ?, ?, ?, ?, ?, 'APPROVED')
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'OFFICIAL', ?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED')
     `).run(
       String(title).trim(),
       slugify(title),
@@ -129,13 +141,14 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
       String(description).trim(),
       String(location || 'Workshop AIS Speed, Bekasi').trim(),
       imageUrl,
+      galleryJson,
       `${s.brand_name} Official (${s.company_name})`,
       s.admin_wa,
       s.bank_name,
       s.bank_account
     );
 
-    const product = db.prepare('SELECT * FROM products WHERE id = ?').get(info.lastInsertRowid);
+    const product = normalizeProduct(db.prepare('SELECT * FROM products WHERE id = ?').get(info.lastInsertRowid));
     return res.status(201).json({ product });
   });
 
@@ -143,7 +156,7 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
 
   function optionalImageUpload(req, res, next) {
     if (req.is('multipart/form-data')) {
-      return upload.single('image')(req, res, next);
+      return productImagesUpload(req, res, next);
     }
     return next();
   }
@@ -158,6 +171,7 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
       status, price, stock, title, description, reject_reason,
       category, bike_type, condition, location, source_type,
       seller_name, seller_wa, seller_bank_name, seller_bank_account,
+      keep_images,
     } = body;
 
     const nextStatus = status !== undefined ? String(status) : existing.status;
@@ -183,23 +197,49 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
     const nextSellerWa = seller_wa !== undefined ? String(seller_wa).trim() : existing.seller_wa;
     const nextSellerBank = seller_bank_name !== undefined ? String(seller_bank_name).trim() : existing.seller_bank_name;
     const nextSellerAcc = seller_bank_account !== undefined ? String(seller_bank_account).trim() : existing.seller_bank_account;
-    const nextImageUrl = req.file ? `/uploads/${req.file.filename}` : existing.image_url;
+
+    // Build updated gallery (up to 6 images max)
+    let baseImages = parseProductImages(existing);
+    if (keep_images !== undefined) {
+      try {
+        const parsedKeep = JSON.parse(String(keep_images));
+        if (Array.isArray(parsedKeep)) {
+          baseImages = parsedKeep.filter((u) => typeof u === 'string' && u.trim()).map((u) => u.trim());
+        }
+      } catch (_) {}
+    }
+
+    const singleNew = (req.files?.image || []).map((f) => `/uploads/${f.filename}`);
+    const multiNew = (req.files?.images || []).map((f) => `/uploads/${f.filename}`);
+    let mergedImages;
+    if (singleNew.length && keep_images === undefined && !multiNew.length) {
+      // Legacy single-image replacement puts new image first
+      mergedImages = [...singleNew, ...baseImages.filter((u) => !singleNew.includes(u))];
+    } else {
+      mergedImages = [...baseImages, ...singleNew, ...multiNew];
+    }
+    mergedImages = [...new Set(mergedImages)].slice(0, 6);
+    if (!mergedImages.length) {
+      mergedImages = [existing.image_url || '/assets/prod_knalpot.jpg'];
+    }
+    const nextImageUrl = mergedImages[0];
+    const nextGalleryJson = JSON.stringify(mergedImages);
 
     db.prepare(`
       UPDATE products
       SET status = ?, price = ?, stock = ?, title = ?, category = ?, bike_type = ?,
           condition = ?, location = ?, source_type = ?, description = ?, reject_reason = ?,
           seller_name = ?, seller_wa = ?, seller_bank_name = ?, seller_bank_account = ?,
-          image_url = ?
+          image_url = ?, gallery_images = ?
       WHERE id = ?
     `).run(
       nextStatus, nextPrice, nextStock, nextTitle, nextCategory, nextBikeType,
       nextCondition, nextLocation, nextSource, nextDesc, nextReject,
       nextSellerName, nextSellerWa, nextSellerBank, nextSellerAcc,
-      nextImageUrl, id
+      nextImageUrl, nextGalleryJson, id
     );
 
-    const updated = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+    const updated = normalizeProduct(db.prepare('SELECT * FROM products WHERE id = ?').get(id));
     return res.json({ product: updated });
   });
 
@@ -212,17 +252,17 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
     const info = db.prepare(`
       INSERT INTO products (
         title, slug, category, bike_type, condition, price, stock, source_type,
-        description, location, image_url, seller_name, seller_wa,
+        description, location, image_url, gallery_images, seller_name, seller_wa,
         seller_bank_name, seller_bank_account, status, user_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', ?)
     `).run(
       copyTitle, slugify(copyTitle), src.category, src.bike_type, src.condition,
       src.price, Math.max(1, src.stock), src.source_type, src.description,
-      src.location, src.image_url, src.seller_name, src.seller_wa,
-      src.seller_bank_name, src.seller_bank_account, src.user_id || null
+      src.location, src.image_url, src.gallery_images || JSON.stringify(parseProductImages(src)),
+      src.seller_name, src.seller_wa, src.seller_bank_name, src.seller_bank_account, src.user_id || null
     );
 
-    const product = db.prepare('SELECT * FROM products WHERE id = ?').get(info.lastInsertRowid);
+    const product = normalizeProduct(db.prepare('SELECT * FROM products WHERE id = ?').get(info.lastInsertRowid));
     return res.status(201).json({ product });
   });
 
@@ -270,6 +310,27 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
     return res.json({ ok: true });
   });
 
+  // Member directory & block/unblock management
+  router.get('/users', requireAdmin, (_req, res) => {
+    const users = db.prepare(`
+      SELECT u.id, u.name, u.email, u.phone_wa, u.city, u.bank_name, u.is_blocked, u.created_at,
+             (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS order_count,
+             (SELECT COUNT(*) FROM products p WHERE p.user_id = u.id) AS listing_count
+      FROM users u
+      ORDER BY u.id DESC
+    `).all();
+    res.json({ users });
+  });
+
+  router.patch('/users/:id', requireAdmin, (req, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Member tidak ditemukan.' });
+    const blocked = req.body?.is_blocked ? 1 : 0;
+    db.prepare('UPDATE users SET is_blocked = ? WHERE id = ?').run(blocked, id);
+    return res.json({ ok: true, id, is_blocked: blocked });
+  });
+
   router.get('/orders', requireAdmin, (_req, res) => {
     const orders = db.prepare(`
       SELECT o.*, p.title AS product_title, p.source_type AS product_source,
@@ -281,7 +342,14 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
     res.json({ orders });
   });
 
-  router.patch('/orders/:code', requireAdmin, (req, res) => {
+  function optionalPayoutUpload(req, res, next) {
+    if (req.is('multipart/form-data')) {
+      return upload.single('payout_proof')(req, res, next);
+    }
+    return next();
+  }
+
+  router.patch('/orders/:code', requireAdmin, optionalPayoutUpload, (req, res) => {
     const code = String(req.params.code || '').trim().toUpperCase();
     const { status, courier, tracking_number, shipping_method } = req.body || {};
 
@@ -302,6 +370,7 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
       const nextCourier = courier !== undefined ? String(courier).trim() : existing.courier;
       const nextTracking = tracking_number !== undefined ? String(tracking_number).trim() : existing.tracking_number;
       const nextMethod = shipping_method !== undefined ? String(shipping_method).trim() : existing.shipping_method;
+      const nextPayoutProof = req.file ? `/uploads/${req.file.filename}` : (existing.payout_proof_url || '');
 
       // Idempotent stock restoration if transitioning into CANCELLED from non-CANCELLED
       if (nextStatus === 'CANCELLED' && existing.status !== 'CANCELLED') {
@@ -327,9 +396,10 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
 
       db.prepare(`
         UPDATE orders
-        SET status = ?, courier = ?, tracking_number = ?, shipping_method = ?, updated_at = datetime('now')
+        SET status = ?, courier = ?, tracking_number = ?, shipping_method = ?,
+            payout_proof_url = ?, updated_at = datetime('now')
         WHERE order_code = ?
-      `).run(nextStatus, nextCourier, nextTracking, nextMethod, code);
+      `).run(nextStatus, nextCourier, nextTracking, nextMethod, nextPayoutProof, code);
 
       db.exec('COMMIT');
       const updated = db.prepare('SELECT * FROM orders WHERE order_code = ?').get(code);
@@ -357,6 +427,8 @@ export function createAdminRouter(db, upload, settingsUpload = upload) {
         'admin_wa', 'operating_hours', 'fee_low_percent', 'fee_high_percent',
         'fee_threshold', 'fee_min', 'interbank_fee', 'seller_fee_percent',
         'official_free_fee', 'bgm_enabled',
+        'promo_banner', 'social_instagram', 'social_tiktok', 'social_youtube',
+        'telegram_bot_token', 'telegram_chat_id',
       ];
       const upsert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
       for (const k of allowedKeys) {
